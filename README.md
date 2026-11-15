@@ -45,3 +45,6 @@ To run the complete platform locally, start the microservices and services in th
    `cd frontend && npm install`
 2. Run the frontend app:
    `cd frontend && npm run dev`
+
+## Collaborators
+- Visothan
