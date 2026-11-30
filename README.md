@@ -153,7 +153,7 @@ Open **http://localhost:5173** in your browser.
 ## 🤝 Contributors
 
 - [@yadesh-coder](https://github.com/yadesh-coder)
-- Visothan
+- [@Visothan](https://github.com/Visothan)
 
 Contributions, issues, and feature requests are welcome!
 
