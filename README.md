@@ -46,11 +46,11 @@ The backend is a suite of Spring Boot microservices registered with Eureka and e
 | 9 | Location Service | `backend/location-service` | 8088 | Geolocation checks |
 | 10 | Fraud Service | `backend/fraud-service` | 8089 | Fraud rules & decisioning |
 | 11 | ML Service | `backend/ml-service` | 8090 | AI-based anomaly detection |
-| 12 | Frontend | `frontend` | 5173 | Vite web application |
+| 12 | Frontend | `frontend` | 3000 | React + Vite web application |
 
 ```
                       ┌────────────┐
-   Frontend (5173) ──▶│ API Gateway│──▶ Auth · Faculty · Student · Attendance
+   Frontend (3000) ──▶│ API Gateway│──▶ Auth · Faculty · Student · Attendance
                       │   (8081)   │──▶ Face · Device · Location
                       └─────┬──────┘──▶ Fraud ──▶ ML Service
                             │
@@ -76,8 +76,8 @@ Smart-Attendance-Fraud-Detection/
 ## 🛠️ Tech Stack
 
 - **Backend:** Java 17+, Spring Boot, Spring Cloud (Eureka, API Gateway), Hibernate/JPA, Maven
-- **ML Service:** Python 3.10+
-- **Frontend:** Node.js 18+, Vite
+- **ML Service:** Python 3.10+, FastAPI, scikit-learn (Isolation Forest), InsightFace
+- **Frontend:** React, JavaScript (JSX), Vite, Tailwind CSS (Node.js 18+)
 - **Database:** MySQL 8.0+
 - **CI:** GitHub Actions
 
@@ -135,7 +135,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173** in your browser.
+Open **http://localhost:3000** in your browser.
 
 ---
 
