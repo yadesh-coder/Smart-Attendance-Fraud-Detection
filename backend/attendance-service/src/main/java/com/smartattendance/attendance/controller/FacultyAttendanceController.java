@@ -39,16 +39,19 @@ public class FacultyAttendanceController {
     }
 
     @GetMapping("/sessions")
-    public ResponseEntity<List<AttendanceSessionResponse>> getSessions() {
+    public ResponseEntity<List<AttendanceSessionResponse>> getSessions(
+            @RequestHeader(value = "Authorization", required = false) String bearerToken) {
         Long facultyUserId = getAuthenticatedUserId();
-        List<AttendanceSessionResponse> response = attendanceService.getFacultySessions(facultyUserId);
+        List<AttendanceSessionResponse> response = attendanceService.getFacultySessions(facultyUserId, bearerToken);
         return ResponseEntity.ok(response);
     }
 
     @GetMapping("/sessions/{id}")
-    public ResponseEntity<AttendanceSessionResponse> getSessionById(@PathVariable String id) {
+    public ResponseEntity<AttendanceSessionResponse> getSessionById(
+            @PathVariable String id,
+            @RequestHeader(value = "Authorization", required = false) String bearerToken) {
         Long facultyUserId = getAuthenticatedUserId();
-        AttendanceSessionResponse response = attendanceService.getFacultySessionById(id, facultyUserId);
+        AttendanceSessionResponse response = attendanceService.getFacultySessionById(id, facultyUserId, bearerToken);
         return ResponseEntity.ok(response);
     }
 

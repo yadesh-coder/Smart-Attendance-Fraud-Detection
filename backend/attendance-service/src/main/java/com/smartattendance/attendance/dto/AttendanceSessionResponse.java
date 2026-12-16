@@ -22,6 +22,8 @@ public class AttendanceSessionResponse {
     private Double allowedRadiusMeters;
     private LocalDateTime qrExpiresAt;
     private LocalDateTime createdAt;
+    private Integer attendedCount;
+    private Integer totalStudents;
 
     public AttendanceSessionResponse() {}
 
@@ -195,5 +197,21 @@ public class AttendanceSessionResponse {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Integer getAttendedCount() {
+        return attendedCount;
+    }
+
+    public void setAttendedCount(Integer attendedCount) {
+        this.attendedCount = attendedCount;
+    }
+
+    public Integer getTotalStudents() {
+        return totalStudents;
+    }
+
+    public void setTotalStudents(Integer totalStudents) {
+        this.totalStudents = totalStudents;
     }
 }

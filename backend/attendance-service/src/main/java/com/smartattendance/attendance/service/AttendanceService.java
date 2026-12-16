@@ -360,9 +360,47 @@ public class AttendanceService {
 
     public List<AttendanceSessionResponse> getFacultySessions(Long facultyUserId) {
 
+        return getFacultySessions(facultyUserId, null);
+
+    }
+
+    @Transactional(readOnly = true)
+
+    public List<AttendanceSessionResponse> getFacultySessions(Long facultyUserId, String bearerToken) {
+
+        List<Map<String, Object>> allStudents = Collections.emptyList();
+
+        if (bearerToken != null && !bearerToken.isBlank()) {
+
+            try {
+
+                List<Map<String, Object>> fetched = studentServiceClient.getAllStudents(bearerToken);
+
+                if (fetched != null) allStudents = fetched;
+
+            } catch (Exception ignored) {}
+
+        }
+
+        final List<Map<String, Object>> studentRoster = allStudents;
+
         return sessionRepository.findByFacultyUserId(facultyUserId).stream()
 
-                .map(s -> mapToResponse(s, s.getPlaintextQrToken(), null, true))
+                .map(s -> {
+
+                    AttendanceSessionResponse res = mapToResponse(s, s.getPlaintextQrToken(), null, true);
+
+                    int presentCount = countPresentStudents(s);
+
+                    int eligible = computeEligibleCount(s, studentRoster, bearerToken, presentCount);
+
+                    res.setAttendedCount(presentCount);
+
+                    res.setTotalStudents(eligible);
+
+                    return res;
+
+                })
 
                 .collect(Collectors.toList());
 
@@ -424,6 +462,14 @@ public class AttendanceService {
 
     public AttendanceSessionResponse getFacultySessionById(String idOrSessionId, Long facultyUserId) {
 
+        return getFacultySessionById(idOrSessionId, facultyUserId, null);
+
+    }
+
+    @Transactional(readOnly = true)
+
+    public AttendanceSessionResponse getFacultySessionById(String idOrSessionId, Long facultyUserId, String bearerToken) {
+
         AttendanceSessionEntity session = findSessionByIdOrSessionId(idOrSessionId);
 
 
@@ -436,7 +482,31 @@ public class AttendanceService {
 
 
 
-        return mapToResponse(session, session.getPlaintextQrToken(), null, true);
+        AttendanceSessionResponse res = mapToResponse(session, session.getPlaintextQrToken(), null, true);
+
+        int presentCount = countPresentStudents(session);
+
+        List<Map<String, Object>> allStudents = Collections.emptyList();
+
+        if (bearerToken != null && !bearerToken.isBlank()) {
+
+            try {
+
+                List<Map<String, Object>> fetched = studentServiceClient.getAllStudents(bearerToken);
+
+                if (fetched != null) allStudents = fetched;
+
+            } catch (Exception ignored) {}
+
+        }
+
+        int eligible = computeEligibleCount(session, allStudents, bearerToken, presentCount);
+
+        res.setAttendedCount(presentCount);
+
+        res.setTotalStudents(eligible);
+
+        return res;
 
     }
 
@@ -468,9 +538,145 @@ public class AttendanceService {
 
 
 
-        List<AttendanceRecordEntity> records = recordRepository.findBySessionId(session.getSessionId());
+        List<AttendanceRecordEntity> records = findMergedRecordsForSession(session);
 
-        return records.stream().map(r -> mapToRecordResponseWithStudent(r, bearerToken)).collect(Collectors.toList());
+        return records.stream().map(r -> {
+
+            AttendanceRecordResponse res = mapToRecordResponseWithStudent(r, bearerToken);
+
+            res.setSessionId(session.getSessionId());
+
+            return res;
+
+        }).collect(Collectors.toList());
+
+    }
+
+    private int statusPriority(String status) {
+
+        if ("PRESENT".equalsIgnoreCase(status)) return 4;
+
+        if ("SUSPICIOUS".equalsIgnoreCase(status)) return 3;
+
+        if ("REJECTED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status)) return 2;
+
+        return 1;
+
+    }
+
+    private AttendanceRecordEntity pickPreferredRecord(AttendanceRecordEntity a, AttendanceRecordEntity b) {
+
+        int pA = statusPriority(a.getAttendanceStatus());
+
+        int pB = statusPriority(b.getAttendanceStatus());
+
+        if (pA != pB) return pA > pB ? a : b;
+
+        if (a.getMarkedAt() != null && b.getMarkedAt() != null && !a.getMarkedAt().equals(b.getMarkedAt())) {
+
+            return a.getMarkedAt().isAfter(b.getMarkedAt()) ? a : b;
+
+        }
+
+        return (a.getId() != null && b.getId() != null && a.getId() >= b.getId()) ? a : b;
+
+    }
+
+    private List<AttendanceRecordEntity> findMergedRecordsForSession(AttendanceSessionEntity session) {
+
+        List<AttendanceRecordEntity> combined = new ArrayList<>(recordRepository.findBySessionId(session.getSessionId()));
+
+        if (session.getId() != null) {
+
+            String numericKey = String.valueOf(session.getId());
+
+            if (!numericKey.equals(session.getSessionId())) {
+
+                combined.addAll(recordRepository.findBySessionId(numericKey));
+
+            }
+
+        }
+
+        Map<Long, AttendanceRecordEntity> byStudent = new LinkedHashMap<>();
+
+        for (AttendanceRecordEntity r : combined) {
+
+            if (r.getStudentUserId() == null) continue;
+
+            byStudent.merge(r.getStudentUserId(), r, this::pickPreferredRecord);
+
+        }
+
+        return new ArrayList<>(byStudent.values());
+
+    }
+
+    private int countPresentStudents(AttendanceSessionEntity session) {
+
+        return (int) findMergedRecordsForSession(session).stream()
+
+                .filter(r -> "PRESENT".equalsIgnoreCase(r.getAttendanceStatus()))
+
+                .map(AttendanceRecordEntity::getStudentUserId)
+
+                .filter(Objects::nonNull)
+
+                .distinct()
+
+                .count();
+
+    }
+
+    private int computeEligibleCount(AttendanceSessionEntity session, List<Map<String, Object>> allStudents, String bearerToken, int fallbackAttended) {
+
+        Map<String, Object> subjectDetails = null;
+
+        try {
+
+            subjectDetails = facultyServiceClient.getSubjectDetails(session.getSubjectId(), bearerToken);
+
+        } catch (Exception ignored) {}
+
+        String dept = subjectDetails != null && subjectDetails.get("department") != null ? String.valueOf(subjectDetails.get("department")) : "";
+
+        String sem = subjectDetails != null && subjectDetails.get("semester") != null ? String.valueOf(subjectDetails.get("semester")) : "";
+
+        String sec = subjectDetails != null && subjectDetails.get("section") != null ? String.valueOf(subjectDetails.get("section")) : "";
+
+        int eligibleCount = 0;
+
+        if (allStudents != null && !allStudents.isEmpty() && !dept.isBlank()) {
+
+            for (Map<String, Object> st : allStudents) {
+
+                String stDept = String.valueOf(st.getOrDefault("department", ""));
+
+                String stSem = String.valueOf(st.getOrDefault("semester", st.getOrDefault("year", "")));
+
+                String stSec = String.valueOf(st.getOrDefault("section", ""));
+
+                if (isDepartmentCompatible(dept, stDept) && isSemesterCompatible(sem, stSem) && isSectionCompatible(sec, stSec)) {
+
+                    eligibleCount++;
+
+                }
+
+            }
+
+        }
+
+        if (eligibleCount == 0) {
+
+            eligibleCount = Math.max(fallbackAttended, 1);
+
+        } else if (eligibleCount < fallbackAttended) {
+
+            eligibleCount = fallbackAttended;
+
+        }
+
+        return eligibleCount;
 
     }
 
@@ -580,7 +786,17 @@ public class AttendanceService {
 
             List<AttendanceRecordResponse> participants = getSessionParticipants(s.getSessionId(), facultyUserId, bearerToken);
 
-            int attended = participants.size();
+            int attended = (int) participants.stream()
+
+                    .filter(p -> "PRESENT".equalsIgnoreCase(p.getAttendanceStatus()))
+
+                    .map(AttendanceRecordResponse::getStudentUserId)
+
+                    .filter(Objects::nonNull)
+
+                    .distinct()
+
+                    .count();
 
 
 
@@ -609,6 +825,10 @@ public class AttendanceService {
             if (eligibleCount == 0) {
 
                 eligibleCount = Math.max(attended, 1);
+
+            } else if (eligibleCount < attended) {
+
+                eligibleCount = attended;
 
             }
 
@@ -1206,6 +1426,8 @@ public class AttendanceService {
 
         AttendanceSessionEntity session = findSessionByIdOrSessionId(sessionId);
 
+        String canonicalSessionId = session.getSessionId();
+
         ZonedDateTime nowIst = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
 
         if (session.isExpired(nowIst)) {
@@ -1216,17 +1438,25 @@ public class AttendanceService {
 
 
 
-        AttendanceVerificationAttemptEntity attempt = verificationAttemptRepository.findTopBySessionIdAndStudentUserIdOrderByIdDesc(sessionId, studentUserId)
+        AttendanceVerificationAttemptEntity attempt = verificationAttemptRepository.findTopBySessionIdAndStudentUserIdOrderByIdDesc(canonicalSessionId, studentUserId)
+
+                .or(() -> verificationAttemptRepository.findTopBySessionIdAndStudentUserIdOrderByIdDesc(sessionId, studentUserId))
 
                 .orElseGet(() -> {
 
                     String attemptId = "ATTEMPT_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
 
-                    AttendanceVerificationAttemptEntity newAttempt = new AttendanceVerificationAttemptEntity(attemptId, sessionId, studentUserId);
+                    AttendanceVerificationAttemptEntity newAttempt = new AttendanceVerificationAttemptEntity(attemptId, canonicalSessionId, studentUserId);
 
                     return verificationAttemptRepository.save(newAttempt);
 
                 });
+
+        if (!canonicalSessionId.equals(attempt.getSessionId())) {
+
+            attempt.setSessionId(canonicalSessionId);
+
+        }
 
 
 
@@ -1314,9 +1544,9 @@ public class AttendanceService {
 
 
 
-        Optional<AttendanceRecordEntity> recordOpt = recordRepository.findByVerificationAttemptId(attempt.getAttemptId())
+        Optional<AttendanceRecordEntity> recordOpt = recordRepository.findTopBySessionIdAndStudentUserIdOrderByIdDesc(attempt.getSessionId(), attempt.getStudentUserId())
 
-                .or(() -> recordRepository.findTopBySessionIdAndStudentUserIdOrderByIdDesc(attempt.getSessionId(), attempt.getStudentUserId()));
+                .or(() -> recordRepository.findByVerificationAttemptId(attempt.getAttemptId()));
 
 
 
@@ -1382,11 +1612,51 @@ public class AttendanceService {
 
     public List<AttendanceRecordResponse> getStudentHistory(Long studentUserId) {
 
-        return recordRepository.findByStudentUserId(studentUserId).stream()
+        List<AttendanceRecordEntity> rawRecords = recordRepository.findByStudentUserId(studentUserId);
 
-                .map(r -> {
+        Map<String, AttendanceRecordEntity> deduped = new LinkedHashMap<>();
 
-                    String subjectCode = r.getSessionId();
+        for (AttendanceRecordEntity r : rawRecords) {
+
+            String canonicalSid = r.getSessionId() != null ? r.getSessionId() : String.valueOf(r.getId());
+
+            if (r.getSessionId() != null) {
+
+                var sOpt = sessionRepository.findBySessionId(r.getSessionId()).or(() -> {
+
+                    try {
+
+                        return sessionRepository.findById(Long.parseLong(r.getSessionId()));
+
+                    } catch (Exception e) {
+
+                        return Optional.empty();
+
+                    }
+
+                });
+
+                if (sOpt.isPresent()) {
+
+                    canonicalSid = sOpt.get().getSessionId();
+
+                }
+
+            }
+
+            deduped.merge(canonicalSid, r, this::pickPreferredRecord);
+
+        }
+
+        return deduped.entrySet().stream()
+
+                .map(entry -> {
+
+                    String canonicalSid = entry.getKey();
+
+                    AttendanceRecordEntity r = entry.getValue();
+
+                    String subjectCode = canonicalSid;
 
                     String subjectName = "Class Session";
 
@@ -1400,37 +1670,33 @@ public class AttendanceService {
 
 
 
-                    if (r.getSessionId() != null) {
+                    var sessionOpt = sessionRepository.findBySessionId(canonicalSid)
 
-                        var sessionOpt = sessionRepository.findBySessionId(r.getSessionId())
+                            .or(() -> {
 
-                                .or(() -> {
+                                try {
 
-                                    try {
+                                    return sessionRepository.findById(Long.parseLong(r.getSessionId()));
 
-                                        return sessionRepository.findById(Long.parseLong(r.getSessionId()));
+                                } catch (Exception e) {
 
-                                    } catch (Exception e) {
+                                    return java.util.Optional.empty();
 
-                                        return java.util.Optional.empty();
+                                }
 
-                                    }
+                            });
 
-                                });
+                    if (sessionOpt.isPresent()) {
 
-                        if (sessionOpt.isPresent()) {
+                        var s = sessionOpt.get();
 
-                            var s = sessionOpt.get();
+                        subjectCode = (s.getSubjectCode() != null && !s.getSubjectCode().isBlank()) ? s.getSubjectCode() : resolveSubjectCode(s.getSubjectId(), null);
 
-                            subjectCode = (s.getSubjectCode() != null && !s.getSubjectCode().isBlank()) ? s.getSubjectCode() : resolveSubjectCode(s.getSubjectId(), null);
+                        subjectName = s.getSubjectName() != null ? s.getSubjectName() : subjectCode;
 
-                            subjectName = s.getSubjectName() != null ? s.getSubjectName() : subjectCode;
+                        if (s.getSessionDate() != null) date = s.getSessionDate();
 
-                            if (s.getSessionDate() != null) date = s.getSessionDate();
-
-                            if (s.getStartTime() != null) time = s.getStartTime();
-
-                        }
+                        if (s.getStartTime() != null) time = s.getStartTime();
 
                     }
 
@@ -1470,7 +1736,7 @@ public class AttendanceService {
 
                             r.getId(),
 
-                            r.getSessionId(),
+                            canonicalSid,
 
                             r.getStudentUserId(),
 

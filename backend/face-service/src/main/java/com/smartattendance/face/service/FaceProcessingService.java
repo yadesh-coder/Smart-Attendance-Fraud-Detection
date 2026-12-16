@@ -190,6 +190,18 @@ public class FaceProcessingService {
         Object imageDimensions = mlResult.getOrDefault("imageDimensions", "UNKNOWN");
         Object imageByteLength = mlResult.getOrDefault("imageByteLength", 0);
 
+        if ("SERVICE_UNAVAILABLE".equals(mlStatus)) {
+            System.err.println("Face verification diagnostic: ML-SERVICE is unavailable.");
+            return Map.of(
+                "status", "SERVICE_UNAVAILABLE",
+                "verified", false,
+                "isMatch", false,
+                "similarity", 0.0,
+                "frameId", frameId,
+                "message", "ML face recognition service is currently unavailable. Please ensure ML service is running."
+            );
+        }
+
         if ("FACE_NOT_DETECTED".equals(mlStatus) || facesDetected == 0) {
             System.out.println(String.format("Face verification diagnostic: requestId=%s, studentId=%s, frameId=%s, frameTimestamp=%s, imageDimensions=%s, imageByteLength=%s, detector=SCRFD, model=ArcFace, modelFile=w600k_mbf.onnx, faceCount=0, result=FACE_NOT_DETECTED",
                     requestId, studentEmail, frameId, frameTimestamp, imageDimensions, imageByteLength));
