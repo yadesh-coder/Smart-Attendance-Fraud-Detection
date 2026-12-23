@@ -19,10 +19,10 @@ public class DataInitializer implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${initial.admin.email:admin@college.edu}")
+    @Value("${initial.admin.email:}")
     private String adminEmail;
 
-    @Value("${initial.admin.password:admin123}")
+    @Value("${initial.admin.password:}")
     private String adminPassword;
 
     public DataInitializer(UserRepository userRepository, PasswordEncoder passwordEncoder) {
@@ -33,6 +33,10 @@ public class DataInitializer implements CommandLineRunner {
     @Override
     public void run(String... args) {
         if (!userRepository.existsByRole(Role.ADMIN)) {
+            if (adminEmail == null || adminEmail.isBlank() || adminPassword == null || adminPassword.isBlank()) {
+                log.warn("No ADMIN account found in database and no initial.admin credentials configured.");
+                return;
+            }
             log.info("No ADMIN account found in database. Initializing initial ADMIN account...");
             UserEntity admin = new UserEntity();
             admin.setEmail(adminEmail.toLowerCase().trim());
@@ -42,7 +46,7 @@ public class DataInitializer implements CommandLineRunner {
             admin.setAccountStatus(AccountStatus.ACTIVE);
 
             userRepository.save(admin);
-            log.info("Initial ADMIN account created successfully for email: {}", adminEmail);
+            log.info("Initial ADMIN account created successfully.");
         }
     }
 }

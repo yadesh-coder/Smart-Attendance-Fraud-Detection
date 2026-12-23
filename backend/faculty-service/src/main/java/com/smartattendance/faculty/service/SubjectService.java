@@ -214,6 +214,19 @@ public class SubjectService {
 
     @Transactional(readOnly = true)
     public List<Long> getAssignedStudentUserIds(String subjectId) {
+        return getAssignedStudentUserIds(subjectId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Long> getAssignedStudentUserIds(String subjectId, Long facultyUserIdOrNull) {
+        if (facultyUserIdOrNull != null) {
+            verifyActiveFaculty(facultyUserIdOrNull);
+            SubjectEntity subject = subjectRepository.findBySubjectId(subjectId)
+                    .orElseThrow(() -> new FacultyException("Subject not found for subjectId: " + subjectId, HttpStatus.NOT_FOUND));
+            if (!subject.getFacultyUserId().equals(facultyUserIdOrNull)) {
+                throw new FacultyException("Access denied: You do not own this subject.", HttpStatus.FORBIDDEN);
+            }
+        }
         return assignmentRepository.findBySubjectIdAndStatus(subjectId, "ACTIVE").stream()
                 .map(com.smartattendance.faculty.entity.StudentSubjectAssignmentEntity::getStudentUserId)
                 .collect(Collectors.toList());

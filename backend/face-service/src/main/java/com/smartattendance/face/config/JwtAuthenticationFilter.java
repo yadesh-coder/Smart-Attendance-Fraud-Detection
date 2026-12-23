@@ -33,10 +33,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (tokenProvider.validateToken(jwt)) {
                 String email = tokenProvider.getEmailFromToken(jwt);
                 String role = tokenProvider.getRoleFromToken(jwt);
+                Long userId = tokenProvider.getUserIdFromToken(jwt);
+                boolean mustChangePassword = tokenProvider.isMustChangePasswordFromToken(jwt);
+
+                String path = request.getRequestURI();
+                if (mustChangePassword && (path == null || !path.startsWith("/actuator/"))) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"status\":403,\"message\":\"Password change required before accessing this resource.\"}");
+                    return;
+                }
 
                 SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + role);
                 UsernamePasswordAuthenticationToken auth =
                         new UsernamePasswordAuthenticationToken(email, null, Collections.singletonList(authority));
+
+                java.util.Map<String, Object> details = new java.util.HashMap<>();
+                details.put("userId", userId);
+                details.put("email", email);
+                details.put("role", role);
+                auth.setDetails(details);
 
                 SecurityContextHolder.getContext().setAuthentication(auth);
             }

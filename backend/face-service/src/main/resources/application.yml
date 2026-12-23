@@ -23,5 +23,13 @@ student:
   service:
     url: ${STUDENT_SERVICE_URL:http://localhost:8081/api/student/enrollment/face}
 
+attendance:
+  service:
+    url: ${ATTENDANCE_SERVICE_URL:http://localhost:8081/api/attendance/internal/verification-signals}
+
+internal:
+  service:
+    secret: ${INTERNAL_SERVICE_SECRET:smart_attendance_internal_svc_auth_2026_key}
+
 jwt:
   secret: "smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum"

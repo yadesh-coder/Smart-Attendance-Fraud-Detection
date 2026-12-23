@@ -14,6 +14,29 @@ export const FacultyStudentDetails = () => {
   const [student, setStudent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [resettingDevice, setResettingDevice] = useState(false);
+  const [deviceResetMessage, setDeviceResetMessage] = useState(null);
+
+  const handleResetDevice = async () => {
+    if (!student?.id) return;
+    setResettingDevice(true);
+    setError(null);
+    setDeviceResetMessage(null);
+    try {
+      const updated = await facultyService.resetStudentDevice(student.id);
+      setStudent((prev) => ({
+        ...prev,
+        ...updated,
+        deviceRegistered: !!updated?.deviceRegistered,
+        deviceEnrollmentStatus: updated?.deviceEnrollmentStatus || 'PENDING',
+      }));
+      setDeviceResetMessage('Device binding reset approved. Student can now enroll a new device.');
+    } catch (err) {
+      setError(err?.message || 'Failed to reset student device binding.');
+    } finally {
+      setResettingDevice(false);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -189,6 +212,25 @@ export const FacultyStudentDetails = () => {
                   {student.deviceRegistered || student.deviceEnrollmentStatus === 'COMPLETED' || student.deviceEnrollmentStatus === 'REGISTERED' ? 'REGISTERED' : 'Pending Device'}
                 </span>
               </div>
+
+              {(student.deviceRegistered || student.deviceEnrollmentStatus === 'COMPLETED' || student.deviceEnrollmentStatus === 'REGISTERED') && (
+                <div className="flex justify-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={resettingDevice}
+                    onClick={handleResetDevice}
+                  >
+                    {resettingDevice ? 'Resetting Device...' : 'Approve Device Reset'}
+                  </Button>
+                </div>
+              )}
+
+              {deviceResetMessage && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px]">
+                  {deviceResetMessage}
+                </div>
+              )}
 
               <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 rounded-xl text-blue-900 dark:text-blue-300 text-[11px]">
                 <div className="flex items-center space-x-1.5 font-bold mb-1">

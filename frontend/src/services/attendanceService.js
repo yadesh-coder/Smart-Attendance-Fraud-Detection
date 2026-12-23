@@ -61,6 +61,7 @@ export const attendanceService = {
   async createSession(payload) {
     const body = {
       subjectId: payload.subjectId || payload.subjectCode,
+      subjectCode: payload.subjectCode,
       subjectName: payload.subjectName || payload.subjectCode,
       sessionDate: payload.sessionDate || payload.date,
       startTime: payload.startTime,

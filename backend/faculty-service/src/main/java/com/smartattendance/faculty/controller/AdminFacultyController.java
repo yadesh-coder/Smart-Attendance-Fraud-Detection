@@ -6,6 +6,7 @@ import com.smartattendance.faculty.dto.UpdateFacultyRequest;
 import com.smartattendance.faculty.service.FacultyService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
@@ -14,6 +15,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/faculty")
+@PreAuthorize("hasRole('ADMIN')")
 public class AdminFacultyController {
 
     private final FacultyService facultyService;

@@ -201,4 +201,39 @@ class AttendanceServiceApplicationTests {
                 .content("{\"attendanceCode\":\"999999\"}"))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void test11_FacultySessionsResolveUpdatedAndStoredSubjectCodes() throws Exception {
+        CreateSessionRequest req = new CreateSessionRequest("SUB101", "Data Structures", "2026-08-13", "10:00", "11:00");
+        req.setLatitude(12.9716);
+        req.setLongitude(77.5946);
+        req.setAllowedRadiusMeters(100.0);
+        AttendanceSessionResponse created = attendanceService.createSession(req, 2L, facultyToken);
+        org.junit.jupiter.api.Assertions.assertEquals("CS101", created.getSubjectCode());
+
+        // 1. Live subject code from faculty-service (updated to CS102) is reflected in session list & detail
+        Mockito.when(facultyServiceClient.getSubjectDetails(Mockito.eq("SUB101"), anyString()))
+                .thenReturn(Map.of("subjectId", "SUB101", "subjectCode", "CS102", "subjectName", "Data Structures II", "status", "ACTIVE", "facultyUserId", 2L));
+
+        mockMvc.perform(get("/api/faculty/attendance/sessions")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].subjectId", is("SUB101")))
+                .andExpect(jsonPath("$[0].subjectCode", is("CS102")))
+                .andExpect(jsonPath("$[0].subjectName", is("Data Structures II")));
+
+        mockMvc.perform(get("/api/faculty/attendance/sessions/" + created.getId())
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subjectCode", is("CS102")));
+
+        // 2. Fallback to stored entity subjectCode ("CS101") rather than canonical "SUB101" if faculty-service is unavailable
+        Mockito.when(facultyServiceClient.getSubjectDetails(Mockito.eq("SUB101"), anyString()))
+                .thenThrow(new RuntimeException("Service unavailable"));
+
+        mockMvc.perform(get("/api/faculty/attendance/sessions")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].subjectCode", is("CS101")));
+    }
 }

@@ -422,7 +422,14 @@ export const facultyService = {
   },
 
   async changePassword(currentPassword, newPassword) {
-    await apiClient.put('/api/auth/password', { currentPassword, newPassword });
+    const res = await apiClient.put('/api/auth/password', { currentPassword, newPassword });
+    if (res?.accessToken) {
+      localStorage.setItem('smart_attendance_token', res.accessToken);
+    }
     return true;
+  },
+
+  async resetStudentDevice(studentId) {
+    return await apiClient.post(`/api/faculty/students/${studentId}/device/reset`);
   },
 };

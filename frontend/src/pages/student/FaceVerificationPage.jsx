@@ -63,7 +63,7 @@ export const FaceVerificationPage = () => {
 
     try {
       const targetSessionId = activeSession.sessionId || stepData.sessionId || activeSession.id;
-      const result = await verificationService.verifyFace(data, targetSessionId);
+      const result = await verificationService.verifyFace(data, targetSessionId, stepData.attemptId);
 
       if (result.status === 'VERIFIED' || result.isMatch) {
         updateStepData({

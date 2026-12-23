@@ -15,12 +15,19 @@ def get_current_user(authorization: str = Header(None)) -> dict:
 
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256", "HS384", "HS512"])
-        return payload
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid authentication token: {str(e)}"
         )
+
+    if payload.get("mustChangePassword"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change required before accessing this resource."
+        )
+
+    return payload
 
 def verify_student_access(current_user: dict, target_student_user_id: int):
     user_id = current_user.get("userId")

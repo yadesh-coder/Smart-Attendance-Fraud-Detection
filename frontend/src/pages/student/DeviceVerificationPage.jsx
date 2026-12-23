@@ -64,13 +64,14 @@ export const DeviceVerificationPage = () => {
     setErrorMessage(null);
 
     try {
-      // Execute backend device verification without displaying raw fingerprint
-      const result = await verificationService.verifyDevice();
+      const targetSessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id;
+      const result = await verificationService.verifyDevice(null, targetSessionId, stepData.attemptId);
 
       if (result.status === 'VERIFIED' || result.isRecognized) {
         updateStepData({
           deviceVerified: true,
           deviceStatus: 'VERIFIED',
+          rawDeviceStatus: 'DEVICE_RECOGNIZED',
         });
 
         setStatus('VERIFIED');
@@ -81,17 +82,19 @@ export const DeviceVerificationPage = () => {
         }, 800);
       } else if (result.status === 'SUSPICIOUS') {
         setStatus('SUSPICIOUS');
-        setErrorMessage('Device verification requires review.');
+        setErrorMessage(result.statusMessage || 'Device verification requires review.');
         updateStepData({
           deviceVerified: false,
           deviceStatus: 'SUSPICIOUS',
+          rawDeviceStatus: result.rawStatus || 'NEW_DEVICE',
         });
       } else {
         setStatus('FAILED');
-        setErrorMessage('Device verification failed.');
+        setErrorMessage(result.statusMessage || 'Registered device mismatch detected. Contact your faculty to approve a device reset.');
         updateStepData({
           deviceVerified: false,
           deviceStatus: 'FAILED',
+          rawDeviceStatus: result.rawStatus || 'DEVICE_MISMATCH',
         });
       }
     } catch (err) {
@@ -100,6 +103,7 @@ export const DeviceVerificationPage = () => {
       updateStepData({
         deviceVerified: false,
         deviceStatus: 'FAILED',
+        rawDeviceStatus: 'DEVICE_MISMATCH',
       });
     }
   };

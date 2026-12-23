@@ -91,6 +91,7 @@ export const QRVerificationPage = () => {
           qrData: manualCode.trim(),
           qrStatus: 'VERIFIED',
           sessionId: res.sessionId || stepData.sessionId,
+          attemptId: res.verificationAttemptId || stepData.attemptId,
         });
 
         setTimeout(() => {

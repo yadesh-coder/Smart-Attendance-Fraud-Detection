@@ -18,6 +18,9 @@ public class AttendanceServiceClient {
     @Value("${gateway.url:http://localhost:8081}")
     private String gatewayUrl;
 
+    @Value("${internal.service.secret:smart_attendance_internal_svc_auth_2026_key}")
+    private String internalServiceSecret;
+
     public AttendanceServiceClient() {
         this.restTemplate = new RestTemplate();
     }
@@ -45,26 +48,37 @@ public class AttendanceServiceClient {
     }
 
     public boolean updateLocationStatus(String sessionId, Long studentUserId, String locationStatus, String bearerToken) {
+        return updateLocationStatus(sessionId, null, studentUserId, locationStatus, bearerToken);
+    }
+
+    public boolean updateLocationStatus(String sessionId, String attemptId, Long studentUserId, String locationStatus, String bearerToken) {
         try {
-            String url = gatewayUrl + "/api/student/attendance/location-status";
+            String url = gatewayUrl + "/api/attendance/internal/verification-signals";
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("Authorization", bearerToken);
+            headers.set("X-Service-Auth", internalServiceSecret);
 
             Map<String, Object> body = new HashMap<>();
             body.put("sessionId", sessionId);
-            body.put("studentUserId", studentUserId);
-            body.put("locationStatus", locationStatus);
+            if (attemptId != null && !attemptId.isBlank()) {
+                body.put("attemptId", attemptId);
+            }
+            if (studentUserId != null) {
+                body.put("studentUserId", studentUserId);
+            }
+            body.put("signalType", "LOCATION");
+            body.put("status", locationStatus);
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
             ResponseEntity<String> response = restTemplate.exchange(
-                    url, HttpMethod.PUT, entity, String.class
+                    url, HttpMethod.POST, entity, String.class
             );
 
             return response.getStatusCode().is2xxSuccessful();
         } catch (Exception e) {
-            // Log silently or fallback gracefully
+            System.err.println("LocationService: Failed to update attendance-service location signal: " + e.getMessage());
             return false;
         }
     }

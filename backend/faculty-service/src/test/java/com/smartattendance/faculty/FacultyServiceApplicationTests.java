@@ -255,4 +255,34 @@ class FacultyServiceApplicationTests {
         mockMvc.perform(post("/api/faculty/subjects"))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void test13_FacultyCannotListStudentsOfAnotherFacultySubject() throws Exception {
+        subjectRepository.save(new SubjectEntity("SUBJ_OWN_4", "CS204", "Security", "CSE", "B.Tech", "2025", "4", "A", 4L));
+
+        mockMvc.perform(get("/api/faculty/subjects/SUBJ_OWN_4/students")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/faculty/subjects/SUBJ_OWN_4/students")
+                        .header("Authorization", faculty2Token))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/faculty/subjects/SUBJ_OWN_4/students")
+                        .header("Authorization", adminToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void test14_StudentCannotProbeAnotherStudentSubjectAssignment() throws Exception {
+        subjectRepository.save(new SubjectEntity("SUBJ_OWN_2", "CS205", "AI", "CSE", "B.Tech", "2025", "4", "A", 2L));
+
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_OWN_2/assigned-students/999")
+                        .header("Authorization", studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_OWN_2/assigned-students/3")
+                        .header("Authorization", studentToken))
+                .andExpect(status().isOk());
+    }
 }

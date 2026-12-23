@@ -11,6 +11,8 @@ public class DeviceSignalDto {
     private String deviceMemory;
     private String touchSupport;
     private String deviceLabel;
+    private String sessionId;
+    private String attemptId;
 
     public DeviceSignalDto() {}
 
@@ -84,5 +86,21 @@ public class DeviceSignalDto {
 
     public void setDeviceLabel(String deviceLabel) {
         this.deviceLabel = deviceLabel;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getAttemptId() {
+        return attemptId;
+    }
+
+    public void setAttemptId(String attemptId) {
+        this.attemptId = attemptId;
     }
 }

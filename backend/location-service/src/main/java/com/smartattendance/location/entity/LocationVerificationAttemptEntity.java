@@ -32,6 +32,15 @@ public class LocationVerificationAttemptEntity {
     @Column(name = "accuracy")
     private Double accuracy;
 
+    @Column(name = "attendance_attempt_id", length = 100)
+    private String attendanceAttemptId;
+
+    @Column(name = "distance_meters")
+    private Double distanceMeters;
+
+    @Column(name = "location_timestamp")
+    private Long locationTimestamp;
+
     @Column(name = "status", nullable = false, length = 50)
     private String status;
 
@@ -47,13 +56,20 @@ public class LocationVerificationAttemptEntity {
     }
 
     public LocationVerificationAttemptEntity(String attemptId, Long studentUserId, String studentEmail, String sessionId, Double latitude, Double longitude, Double accuracy, String status) {
+        this(attemptId, null, studentUserId, studentEmail, sessionId, latitude, longitude, accuracy, null, null, status);
+    }
+
+    public LocationVerificationAttemptEntity(String attemptId, String attendanceAttemptId, Long studentUserId, String studentEmail, String sessionId, Double latitude, Double longitude, Double accuracy, Double distanceMeters, Long locationTimestamp, String status) {
         this.attemptId = attemptId;
+        this.attendanceAttemptId = attendanceAttemptId;
         this.studentUserId = studentUserId;
         this.studentEmail = studentEmail;
         this.sessionId = sessionId;
         this.latitude = latitude;
         this.longitude = longitude;
         this.accuracy = accuracy;
+        this.distanceMeters = distanceMeters;
+        this.locationTimestamp = locationTimestamp;
         this.status = status;
         this.verifiedAt = LocalDateTime.now();
         this.createdAt = LocalDateTime.now();
@@ -155,5 +171,29 @@ public class LocationVerificationAttemptEntity {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getAttendanceAttemptId() {
+        return attendanceAttemptId;
+    }
+
+    public void setAttendanceAttemptId(String attendanceAttemptId) {
+        this.attendanceAttemptId = attendanceAttemptId;
+    }
+
+    public Double getDistanceMeters() {
+        return distanceMeters;
+    }
+
+    public void setDistanceMeters(Double distanceMeters) {
+        this.distanceMeters = distanceMeters;
+    }
+
+    public Long getLocationTimestamp() {
+        return locationTimestamp;
+    }
+
+    public void setLocationTimestamp(Long locationTimestamp) {
+        this.locationTimestamp = locationTimestamp;
     }
 }

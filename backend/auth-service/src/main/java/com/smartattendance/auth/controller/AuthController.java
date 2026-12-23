@@ -74,14 +74,18 @@ public class AuthController {
     }
 
     @PutMapping("/password")
-    public ResponseEntity<Map<String, String>> changePassword(@RequestBody ChangePasswordRequest request) {
+    public ResponseEntity<Map<String, Object>> changePassword(@RequestBody ChangePasswordRequest request) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated() || "anonymousUser".equals(authentication.getPrincipal())) {
             return ResponseEntity.status(401).build();
         }
         String email = (String) authentication.getPrincipal();
-        authService.changePassword(email, request);
-        return ResponseEntity.ok(Collections.singletonMap("message", "Password changed successfully."));
+        String newToken = authService.changePassword(email, request);
+        return ResponseEntity.ok(Map.of(
+                "message", "Password changed successfully.",
+                "accessToken", newToken,
+                "mustChangePassword", false
+        ));
     }
 
     @PutMapping("/users/deactivate")
@@ -90,17 +94,29 @@ public class AuthController {
         if (authentication == null || !authentication.isAuthenticated() || "anonymousUser".equals(authentication.getPrincipal())) {
             return ResponseEntity.status(401).build();
         }
+        boolean isAdmin = authentication.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        boolean isFaculty = authentication.getAuthorities().stream().anyMatch(a -> "ROLE_FACULTY".equals(a.getAuthority()));
+        if (!isAdmin && !isFaculty) {
+            return ResponseEntity.status(403).build();
+        }
         String email = body.get("email");
-        authService.deactivateUser(email);
+        authService.deactivateUser(email, isAdmin);
         return ResponseEntity.ok(Collections.singletonMap("message", "User account deactivated successfully."));
     }
 
     @PutMapping("/users/profile")
     public ResponseEntity<Map<String, String>> updateUserProfile(@RequestBody Map<String, String> body) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated() || "anonymousUser".equals(authentication.getPrincipal())) {
+            return ResponseEntity.status(401).build();
+        }
+        boolean isAdmin = authentication.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        boolean isFaculty = authentication.getAuthorities().stream().anyMatch(a -> "ROLE_FACULTY".equals(a.getAuthority()));
+        String callerEmail = (String) authentication.getPrincipal();
         String email = body.get("email");
         String name = body.get("name");
         if (email != null && name != null && !email.isBlank() && !name.isBlank()) {
-            authService.updateUserProfile(email, name);
+            authService.updateUserProfile(email, name, callerEmail, isAdmin, isFaculty);
         }
         return ResponseEntity.ok(Collections.singletonMap("message", "User profile updated successfully."));
     }
@@ -118,7 +134,7 @@ public class AuthController {
             return ResponseEntity.status(403).build();
         }
 
-        authService.deleteUserByEmail(email);
+        authService.deleteUserByEmail(email, isAdmin);
         return ResponseEntity.ok(Collections.singletonMap("message", "User account deleted successfully."));
     }
 }

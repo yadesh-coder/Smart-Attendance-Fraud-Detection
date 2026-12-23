@@ -37,4 +37,24 @@ public class JwtTokenProvider {
         Object role = claims.get("role");
         return role != null ? role.toString() : "";
     }
+
+    public Long getUserIdFromToken(String token) {
+        Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+        Object userIdObj = claims.get("userId");
+        if (userIdObj instanceof Number) {
+            return ((Number) userIdObj).longValue();
+        } else if (userIdObj instanceof String && !((String) userIdObj).isBlank()) {
+            return Long.parseLong((String) userIdObj);
+        }
+        return null;
+    }
+
+    public boolean isMustChangePasswordFromToken(String token) {
+        Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+        Object val = claims.get("mustChangePassword");
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        }
+        return val != null && Boolean.parseBoolean(String.valueOf(val));
+    }
 }

@@ -26,6 +26,9 @@ export const RoleRoute = ({ allowedRoles }) => {
 
   // Force password change for initial password accounts before accessing normal workspace
   if (user?.mustChangePassword) {
+    if (role === 'ADMIN' && location.pathname !== '/admin/profile') {
+      return <Navigate to="/admin/profile" replace />;
+    }
     if (role === 'STUDENT' && location.pathname !== '/student/change-password') {
       return <Navigate to="/student/change-password" replace />;
     }

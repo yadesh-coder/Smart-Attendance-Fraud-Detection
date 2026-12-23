@@ -245,7 +245,10 @@ export const adminService = {
 
   async changePassword(oldPassword, newPassword) {
     try {
-      await apiClient.put('/api/auth/password', { currentPassword: oldPassword, newPassword });
+      const res = await apiClient.put('/api/auth/password', { currentPassword: oldPassword, newPassword });
+      if (res?.accessToken) {
+        localStorage.setItem('smart_attendance_token', res.accessToken);
+      }
       return true;
     } catch {
       return false;

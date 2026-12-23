@@ -39,37 +39,41 @@ public class LocationProcessingService {
 
         Double lat = request.getLatitude();
         Double lon = request.getLongitude();
+        String attendanceAttemptId = request.getAttemptId();
+        Long locationTimestamp = request.getTimestamp();
 
         // Check coordinates null / NaN / Infinity / Out of range
         if (lat == null || Double.isNaN(lat) || Double.isInfinite(lat) || lat < -90.0 || lat > 90.0 ||
             lon == null || Double.isNaN(lon) || Double.isInfinite(lon) || lon < -180.0 || lon > 180.0) {
             String status = "LOCATION_INVALID";
-            saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, request.getAccuracy(), status);
-            attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, request.getAccuracy(), null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
             return new LocationVerificationResponse(status, false, "Latitude or longitude coordinates are invalid or out of range.");
         }
 
-        // Check accuracy invalid / negative / NaN / Infinity
-        if (request.getAccuracy() != null) {
-            Double acc = request.getAccuracy();
-            if (Double.isNaN(acc) || Double.isInfinite(acc) || acc < 0.0) {
-                String status = "LOCATION_INVALID";
-                saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, acc, status);
-                attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
-                return new LocationVerificationResponse(status, false, "Location accuracy is invalid (negative or non-numeric).");
-            }
+        // Reject missing or invalid GPS accuracy (never default to an artificially good accuracy)
+        Double accuracy = request.getAccuracy();
+        if (accuracy == null || Double.isNaN(accuracy) || Double.isInfinite(accuracy) || accuracy < 0.0) {
+            String status = "LOCATION_INVALID";
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
+            return new LocationVerificationResponse(status, false, "Location accuracy is missing or invalid.");
         }
 
-        // Check Anti-Replay / Timestamp freshness
-        if (request.getTimestamp() != null) {
-            long currentMs = System.currentTimeMillis();
-            long ageMs = currentMs - request.getTimestamp();
-            if (request.getTimestamp() < 0 || ageMs > 300000 || ageMs < -60000) {
-                String status = "LOCATION_STALE";
-                saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, request.getAccuracy(), status);
-                attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
-                return new LocationVerificationResponse(status, false, "Location timestamp is stale or invalid.");
-            }
+        // Require and validate GPS timestamp freshness (Anti-Replay / Staleness)
+        if (locationTimestamp == null || locationTimestamp <= 0) {
+            String status = "LOCATION_INVALID";
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
+            return new LocationVerificationResponse(status, false, "Location timestamp is missing or invalid.");
+        }
+        long currentMs = System.currentTimeMillis();
+        long ageMs = currentMs - locationTimestamp;
+        if (ageMs > 300000 || ageMs < -60000) {
+            String status = "LOCATION_STALE";
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
+            return new LocationVerificationResponse(status, false, "Location timestamp is stale or invalid.");
         }
 
         // 2. Fetch Session Details from Attendance Service
@@ -84,26 +88,26 @@ public class LocationProcessingService {
         // Check session reference location nullability / radius validity
         if (session.getLatitude() == null || session.getLongitude() == null || session.getAllowedRadiusMeters() == null || session.getAllowedRadiusMeters() <= 0.0) {
             String status = "SESSION_LOCATION_UNAVAILABLE";
-            saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, request.getAccuracy(), status);
-            attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
             return new LocationVerificationResponse(status, false, "Attendance session reference location is missing or invalid.");
         }
 
         double targetLat = session.getLatitude();
         double targetLon = session.getLongitude();
         double allowedRadius = session.getAllowedRadiusMeters();
-        Double accuracy = request.getAccuracy() != null ? request.getAccuracy() : 10.0;
 
         // 3. Accuracy Evaluation
         if (accuracy > MAX_ACCURACY_THRESHOLD_METERS) {
             String status = "LOCATION_UNCERTAIN";
-            saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, status);
-            attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
+            saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, null, locationTimestamp, status);
+            attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
             return new LocationVerificationResponse(status, false, "Location accuracy is too low to reliably verify position.");
         }
 
         // 4. Geographic Distance Calculation (Haversine Formula)
         double actualDistanceMeters = calculateHaversineDistance(lat, lon, targetLat, targetLon);
+        double roundedDistanceMeters = Math.round(actualDistanceMeters * 100.0) / 100.0;
 
         // 5. Radius Check & Boundary Uncertainty Evaluation
         String status;
@@ -129,23 +133,25 @@ public class LocationProcessingService {
 
         System.out.println(String.format(
             "Location verification diagnostic:\nsessionId=%s\nsessionLatitude=%.6f\nsessionLongitude=%.6f\nallowedRadius=%.1fm\nstudentLatitude=%.6f\nstudentLongitude=%.6f\nstudentAccuracy=%.1fm\nlocationTimestamp=%d\ncalculatedDistance=%.2fm\nfinalResult=%s\nverified=%b",
-            request.getSessionId(), targetLat, targetLon, allowedRadius, lat, lon, accuracy, request.getTimestamp() != null ? request.getTimestamp() : System.currentTimeMillis(), actualDistanceMeters, status, verified
+            request.getSessionId(), targetLat, targetLon, allowedRadius, lat, lon, accuracy, locationTimestamp, actualDistanceMeters, status, verified
         ));
 
-        // 6. Save Attempt to DB
-        saveAttempt(studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, status);
+        // 6. Save Attempt to DB with actual distance & attendance attempt ID
+        saveAttempt(attendanceAttemptId, studentUserId, studentEmail, request.getSessionId(), lat, lon, accuracy, roundedDistanceMeters, locationTimestamp, status);
 
-        // 7. Update Attendance Service Verification Status
-        attendanceServiceClient.updateLocationStatus(request.getSessionId(), studentUserId, status, bearerToken);
+        // 7. Update Attendance Service Verification Status (Server-Authoritative)
+        attendanceServiceClient.updateLocationStatus(request.getSessionId(), attendanceAttemptId, studentUserId, status, bearerToken);
 
         // 8. Return Response
-        return new LocationVerificationResponse(status, verified, message, Math.round(actualDistanceMeters * 100.0) / 100.0);
+        return new LocationVerificationResponse(status, verified, message, roundedDistanceMeters);
     }
 
-    private void saveAttempt(Long studentUserId, String studentEmail, String sessionId, Double lat, Double lon, Double accuracy, String status) {
+    private void saveAttempt(String attendanceAttemptId, Long studentUserId, String studentEmail, String sessionId,
+                             Double lat, Double lon, Double accuracy, Double distanceMeters, Long locationTimestamp, String status) {
         String attemptId = "LOC_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
         LocationVerificationAttemptEntity entity = new LocationVerificationAttemptEntity(
-                attemptId, studentUserId, studentEmail, sessionId, lat, lon, accuracy, status
+                attemptId, attendanceAttemptId, studentUserId, studentEmail, sessionId,
+                lat, lon, accuracy, distanceMeters, locationTimestamp, status
         );
         repository.save(entity);
     }

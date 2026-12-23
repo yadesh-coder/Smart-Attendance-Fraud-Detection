@@ -14,6 +14,7 @@ import org.springframework.http.MediaType;
 
 import org.springframework.http.ResponseEntity;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +30,8 @@ import java.util.Map;
 @RestController
 
 @RequestMapping("/api/student/face")
+
+@PreAuthorize("hasRole('STUDENT')")
 
 public class FaceEnrollmentController {
 
@@ -153,16 +156,32 @@ public class FaceEnrollmentController {
         }
 
         String sessionId = body != null ? body.get("sessionId") : null;
+        String attemptId = body != null ? body.get("attemptId") : null;
+        Long studentUserId = getAuthenticatedStudentUserId();
 
-
-
-        Map<String, Object> response = faceProcessingService.verifyFace(null, frameBase64, sessionId, studentEmail, bearerToken);
+        Map<String, Object> response = faceProcessingService.verifyFace(null, frameBase64, sessionId, attemptId, studentUserId, studentEmail, bearerToken);
 
         return ResponseEntity.ok(response);
 
     }
 
 
+
+    @SuppressWarnings("unchecked")
+    private Long getAuthenticatedStudentUserId() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getDetails() instanceof Map) {
+            Object uId = ((Map<String, Object>) auth.getDetails()).get("userId");
+            if (uId instanceof Number) {
+                return ((Number) uId).longValue();
+            } else if (uId instanceof String && !((String) uId).isBlank()) {
+                try {
+                    return Long.parseLong((String) uId);
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return null;
+    }
 
     private String getAuthenticatedStudentEmail() {
 

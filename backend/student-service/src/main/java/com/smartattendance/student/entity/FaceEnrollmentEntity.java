@@ -20,8 +20,9 @@ public class FaceEnrollmentEntity {
     @Column(name = "model_version", length = 50)
     private String modelVersion = "v1.0";
 
-    @Column(name = "template_reference", length = 255)
-    private String templateReference; // Secure reference token, never raw image or embedding data
+    @Lob
+    @Column(name = "template_reference", columnDefinition = "LONGTEXT")
+    private String templateReference; // Serialized 512D ArcFace embedding reference, never raw image data
 
     @Column(name = "enrolled_at")
     private LocalDateTime enrolledAt;

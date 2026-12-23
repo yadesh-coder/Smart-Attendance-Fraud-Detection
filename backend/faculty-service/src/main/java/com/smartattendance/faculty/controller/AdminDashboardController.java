@@ -72,13 +72,16 @@ public class AdminDashboardController {
 
     @GetMapping("/fraud")
     public ResponseEntity<List<Map<String, Object>>> getFraudAlerts() {
-        List<Map<String, Object>> list = new ArrayList<>();
-        try {
-            list = jdbcTemplate.queryForList("SELECT id, attempt_id AS attemptId, student_user_id AS studentUserId, decision, risk_score AS riskScore, evaluated_at AS timestamp FROM attendance_fraud_db.fraud_assessments WHERE decision IN ('SUSPICIOUS', 'REJECTED') ORDER BY id DESC LIMIT 50");
-        } catch (Exception e) {
-            // Return empty list if database query unavailable
+        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, null));
+    }
+
+    @GetMapping("/fraud/{id}")
+    public ResponseEntity<Map<String, Object>> getFraudAlertById(@PathVariable String id) {
+        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, null);
+        if (record == null) {
+            return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(list);
+        return ResponseEntity.ok(record);
     }
 
     @GetMapping("/students")
@@ -122,10 +125,27 @@ public class AdminDashboardController {
 
     @GetMapping("/profile")
     public ResponseEntity<Map<String, Object>> getProfile() {
+        String principal = getAuthenticatedAdminPrincipal();
         Map<String, Object> profile = new HashMap<>();
-        profile.put("id", "1");
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT id, name, email, role, account_status AS accountStatus FROM attendance_auth_db.users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+                    principal
+            );
+            if (!rows.isEmpty()) {
+                Map<String, Object> row = rows.get(0);
+                profile.put("id", String.valueOf(row.get("id")));
+                profile.put("name", row.get("name"));
+                profile.put("email", row.get("email"));
+                profile.put("role", row.get("role"));
+                profile.put("accountStatus", row.get("accountStatus"));
+                return ResponseEntity.ok(profile);
+            }
+        } catch (Exception ignored) {}
+
+        profile.put("id", "");
         profile.put("name", "System Administrator");
-        profile.put("email", "admin@college.edu");
+        profile.put("email", principal);
         profile.put("role", "ADMIN");
         profile.put("accountStatus", "ACTIVE");
         return ResponseEntity.ok(profile);
@@ -133,13 +153,25 @@ public class AdminDashboardController {
 
     @PutMapping("/profile")
     public ResponseEntity<Map<String, Object>> updateProfile(@RequestBody Map<String, Object> body) {
-        Map<String, Object> profile = new HashMap<>();
-        profile.put("id", "1");
-        profile.put("name", body != null && body.containsKey("name") ? body.get("name") : "System Administrator");
-        profile.put("email", "admin@college.edu");
-        profile.put("role", "ADMIN");
-        profile.put("accountStatus", "ACTIVE");
-        return ResponseEntity.ok(profile);
+        String principal = getAuthenticatedAdminPrincipal();
+        String newName = body != null && body.get("name") != null ? String.valueOf(body.get("name")).trim() : null;
+        if (newName != null && !newName.isBlank() && !principal.isBlank()) {
+            try {
+                jdbcTemplate.update(
+                        "UPDATE attendance_auth_db.users SET name = ?, updated_at = NOW() WHERE LOWER(email) = LOWER(?) AND role = 'ADMIN'",
+                        newName, principal
+                );
+            } catch (Exception ignored) {}
+        }
+        return getProfile();
+    }
+
+    private String getAuthenticatedAdminPrincipal() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+            return String.valueOf(auth.getPrincipal());
+        }
+        return "";
     }
 
     @GetMapping("/departments")

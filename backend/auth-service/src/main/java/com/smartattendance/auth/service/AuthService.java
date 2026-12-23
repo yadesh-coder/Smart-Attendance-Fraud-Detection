@@ -50,28 +50,32 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public LoginResponse login(LoginRequest request) {
-        if (request.getEmail() == null || request.getEmail().isBlank()) {
-            throw new AuthException("Email is required.", HttpStatus.BAD_REQUEST);
+        String rawIdentifier = (request.getEmail() != null && !request.getEmail().isBlank())
+                ? request.getEmail()
+                : request.getUsername();
+
+        if (rawIdentifier == null || rawIdentifier.isBlank()) {
+            throw new AuthException("Username or email is required.", HttpStatus.BAD_REQUEST);
         }
 
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new AuthException("Password is required.", HttpStatus.BAD_REQUEST);
         }
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = rawIdentifier.trim().toLowerCase();
 
         UserEntity user = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new AuthException("Invalid email or password.", HttpStatus.UNAUTHORIZED));
+                .orElseThrow(() -> new AuthException("Invalid username/email or password.", HttpStatus.UNAUTHORIZED));
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw new AuthException("Invalid email or password.", HttpStatus.UNAUTHORIZED);
+            throw new AuthException("Invalid username/email or password.", HttpStatus.UNAUTHORIZED);
         }
 
         if (user.getAccountStatus() != AccountStatus.ACTIVE) {
             throw new AuthException("Your account is currently inactive. Please contact administration.", HttpStatus.FORBIDDEN);
         }
 
-        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole());
+        String token = tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole(), user.isMustChangePassword());
 
         boolean isSetupComplete = isSetupCompleteForUser(user);
         String department = getUserDepartment(user);
@@ -189,7 +193,7 @@ public class AuthService {
     }
 
     @Transactional
-    public void changePassword(String email, ChangePasswordRequest request) {
+    public String changePassword(String email, ChangePasswordRequest request) {
         if (email == null || email.isBlank()) {
             throw new AuthException("Unauthenticated user context.", HttpStatus.UNAUTHORIZED);
         }
@@ -212,27 +216,43 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setMustChangePassword(false);
         userRepository.save(user);
+        return tokenProvider.generateToken(user.getId(), user.getEmail(), user.getRole(), false);
     }
 
     @Transactional
-    public void deactivateUser(String email) {
+    public void deactivateUser(String email, boolean callerIsAdmin) {
         if (email == null || email.isBlank()) return;
         userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).ifPresent(user -> {
+            if (!callerIsAdmin && user.getRole() != Role.STUDENT) {
+                throw new AuthException("Access denied: Only administrators can deactivate non-student accounts.", HttpStatus.FORBIDDEN);
+            }
             user.setAccountStatus(AccountStatus.INACTIVE);
             userRepository.save(user);
         });
     }
 
     @Transactional
-    public void deleteUserByEmail(String email) {
+    public void deleteUserByEmail(String email, boolean callerIsAdmin) {
         if (email == null || email.isBlank()) return;
-        userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).ifPresent(userRepository::delete);
+        userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).ifPresent(user -> {
+            if (!callerIsAdmin && user.getRole() != Role.STUDENT) {
+                throw new AuthException("Access denied: Only administrators can delete non-student accounts.", HttpStatus.FORBIDDEN);
+            }
+            userRepository.delete(user);
+        });
     }
 
     @Transactional
-    public void updateUserProfile(String email, String name) {
+    public void updateUserProfile(String email, String name, String callerEmail, boolean callerIsAdmin, boolean callerIsFaculty) {
         if (email == null || email.isBlank() || name == null || name.isBlank()) return;
-        userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).ifPresent(user -> {
+        String targetEmail = email.trim().toLowerCase();
+        boolean isSelf = callerEmail != null && callerEmail.trim().equalsIgnoreCase(targetEmail);
+        userRepository.findByEmailIgnoreCase(targetEmail).ifPresent(user -> {
+            if (!callerIsAdmin && !isSelf) {
+                if (!callerIsFaculty || user.getRole() != Role.STUDENT) {
+                    throw new AuthException("Access denied: Insufficient privileges to update this user profile.", HttpStatus.FORBIDDEN);
+                }
+            }
             user.setName(name.trim());
             userRepository.save(user);
         });

@@ -32,6 +32,10 @@ public class JwtTokenProvider {
     }
 
     public String generateToken(Long userId, String email, Role role) {
+        return generateToken(userId, email, role, false);
+    }
+
+    public String generateToken(Long userId, String email, Role role, boolean mustChangePassword) {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + expirationMs);
 
@@ -39,10 +43,19 @@ public class JwtTokenProvider {
                 .subject(email)
                 .claim("userId", String.valueOf(userId))
                 .claim("role", role.name())
+                .claim("mustChangePassword", mustChangePassword)
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(secretKey)
                 .compact();
+    }
+
+    public boolean isMustChangePasswordFromToken(String token) {
+        Object val = getClaims(token).get("mustChangePassword");
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        }
+        return val != null && Boolean.parseBoolean(String.valueOf(val));
     }
 
     public String getEmailFromToken(String token) {

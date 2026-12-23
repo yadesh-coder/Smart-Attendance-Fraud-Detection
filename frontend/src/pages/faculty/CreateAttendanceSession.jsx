@@ -151,6 +151,7 @@ export const CreateAttendanceSession = () => {
 
       if (!created) {
         created = await attendanceService.createSession({
+          subjectId: formData.subjectId || formData.subjectCode,
           subjectCode: formData.subjectCode,
           subjectName: formData.subjectName,
           durationMinutes: formData.durationMinutes,

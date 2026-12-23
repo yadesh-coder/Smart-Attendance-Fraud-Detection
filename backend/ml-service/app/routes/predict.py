@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from typing import Optional, Dict, Any
 
-from app.security import get_current_user
+from app.security import get_current_user, verify_student_access
 
 from app.services.anomaly_service import AnomalyService
 
@@ -46,6 +46,14 @@ def predict_anomaly(
 
                 feat_dict = FeatureService.generate_features_for_attempt(body.attemptId) or {}
 
+            if feat_dict.get("student_user_id") is not None:
+
+                verify_student_access(current_user, feat_dict["student_user_id"])
+
+        elif current_user.get("role") in ["STUDENT", "ROLE_STUDENT"]:
+
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Students must reference their own attemptId.")
+
 
 
         if body.features:
@@ -69,6 +77,10 @@ def predict_anomaly(
             "featuresEvaluated": feat_dict
 
         }
+
+    except HTTPException as he:
+
+        raise he
 
     except Exception as e:
 

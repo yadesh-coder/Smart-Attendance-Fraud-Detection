@@ -36,10 +36,21 @@ public class FraudRuleEngine {
     public EvaluationResult evaluate(String qrStatus, String faceStatus, String deviceStatus, String locationStatus) {
         List<TriggeredRuleDto> rules = new ArrayList<>();
 
-        boolean isIncomplete = isNotAvailable(qrStatus) || isNotAvailable(faceStatus)
-                || isNotAvailable(deviceStatus) || isNotAvailable(locationStatus);
+        boolean isServiceUnavailable = isServiceUnavailable(qrStatus) || isServiceUnavailable(faceStatus)
+                || isServiceUnavailable(deviceStatus) || isServiceUnavailable(locationStatus);
 
-        if (isIncomplete) {
+        boolean isIncomplete = isNotAvailable(qrStatus) || isNotAvailable(faceStatus)
+                || isNotAvailable(deviceStatus) || isNotAvailable(locationStatus) || isServiceUnavailable;
+
+        if (isServiceUnavailable) {
+            rules.add(new TriggeredRuleDto(
+                    "R8_SERVICE_UNAVAILABLE",
+                    "A required verification service was unavailable. Attendance cannot be finalized until completed.",
+                    "INFO"
+            ));
+        }
+
+        if (isIncomplete && !isServiceUnavailable) {
             rules.add(new TriggeredRuleDto(
                     "R7_INCOMPLETE_PIPELINE",
                     "Multi-signal verification pipeline is incomplete. Awaiting required verification signals.",
@@ -48,7 +59,9 @@ public class FraudRuleEngine {
         }
 
         // R1: Invalid QR / Code
-        if (qrStatus != null && !"QR_VALID".equalsIgnoreCase(qrStatus) && !"NOT_AVAILABLE".equalsIgnoreCase(qrStatus)) {
+        if (qrStatus != null && !"QR_VALID".equalsIgnoreCase(qrStatus)
+                && !"NOT_AVAILABLE".equalsIgnoreCase(qrStatus)
+                && !"SERVICE_UNAVAILABLE".equalsIgnoreCase(qrStatus)) {
             rules.add(new TriggeredRuleDto(
                     "R1_INVALID_QR_CODE",
                     "QR code or manual attendance code verification failed or is invalid.",
@@ -59,7 +72,11 @@ public class FraudRuleEngine {
         // R2: Face Mismatch / Detection Failure
         if (faceStatus != null && ("FACE_MISMATCH".equalsIgnoreCase(faceStatus)
                 || "NO_FACE_DETECTED".equalsIgnoreCase(faceStatus)
-                || "MULTIPLE_FACES".equalsIgnoreCase(faceStatus))) {
+                || "FACE_NOT_DETECTED".equalsIgnoreCase(faceStatus)
+                || "MULTIPLE_FACES".equalsIgnoreCase(faceStatus)
+                || "MULTIPLE_FACES_DETECTED".equalsIgnoreCase(faceStatus)
+                || "FACE_INVALID".equalsIgnoreCase(faceStatus)
+                || "INVALID_FACE_FRAME".equalsIgnoreCase(faceStatus))) {
             rules.add(new TriggeredRuleDto(
                     "R2_FACE_MISMATCH",
                     "Face verification failed or biometric mismatch detected.",
@@ -76,14 +93,18 @@ public class FraudRuleEngine {
             ));
         }
 
-        // R4: Location Out of Bounds
+        // R4: Location Out of Bounds / Invalid / Stale / Uncertain
         if (locationStatus != null && ("OUT_OF_BOUNDS".equalsIgnoreCase(locationStatus)
                 || "LOCATION_OUT_OF_BOUNDS".equalsIgnoreCase(locationStatus)
+                || "LOCATION_OUTSIDE_RADIUS".equalsIgnoreCase(locationStatus)
                 || "LOCATION_INVALID".equalsIgnoreCase(locationStatus)
-                || "LOCATION_SPOOFED".equalsIgnoreCase(locationStatus))) {
+                || "LOCATION_SPOOFED".equalsIgnoreCase(locationStatus)
+                || "LOCATION_STALE".equalsIgnoreCase(locationStatus)
+                || "LOCATION_UNCERTAIN".equalsIgnoreCase(locationStatus)
+                || "SESSION_LOCATION_UNAVAILABLE".equalsIgnoreCase(locationStatus))) {
             rules.add(new TriggeredRuleDto(
                     "R4_LOCATION_OUT_OF_BOUNDS",
-                    "Geolocation verification failed: Student is outside allowed attendance radius or GPS spoofing detected.",
+                    "Geolocation verification failed: Location outside attendance bounds, stale, or invalid.",
                     "CRITICAL"
             ));
         }
@@ -132,5 +153,9 @@ public class FraudRuleEngine {
 
     private boolean isNotAvailable(String status) {
         return status == null || status.isBlank() || "NOT_AVAILABLE".equalsIgnoreCase(status);
+    }
+
+    private boolean isServiceUnavailable(String status) {
+        return "SERVICE_UNAVAILABLE".equalsIgnoreCase(status);
     }
 }

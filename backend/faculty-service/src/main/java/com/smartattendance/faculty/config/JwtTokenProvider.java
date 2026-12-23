@@ -36,6 +36,14 @@ public class JwtTokenProvider {
         return getClaims(token).get("userId", String.class);
     }
 
+    public boolean isMustChangePasswordFromToken(String token) {
+        Object val = getClaims(token).get("mustChangePassword");
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        }
+        return val != null && Boolean.parseBoolean(String.valueOf(val));
+    }
+
     public boolean validateToken(String token) {
         try {
             Jwts.parser().verifyWith(secretKey).build().parseSignedClaims(token);

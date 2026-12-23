@@ -51,11 +51,12 @@ export const verificationService = {
     }
   },
 
-  async verifyFace(frameBase64, sessionId) {
+  async verifyFace(frameBase64, sessionId, attemptId) {
     try {
       const payload = {};
       if (frameBase64) payload.frame = frameBase64;
       if (sessionId) payload.sessionId = sessionId;
+      if (attemptId) payload.attemptId = attemptId;
 
       const res = await apiClient.post('/api/student/face/verify', payload);
 
@@ -64,9 +65,9 @@ export const verificationService = {
 
       return {
         isMatch: isMatch,
-        status: isMatch ? 'VERIFIED' : (statusStr === 'FACE_ENROLLMENT_REQUIRED' ? 'NOT_AVAILABLE' : 'FAILED'),
+        status: isMatch ? 'VERIFIED' : (statusStr === 'FACE_ENROLLMENT_REQUIRED' || statusStr === 'SERVICE_UNAVAILABLE' ? 'NOT_AVAILABLE' : 'FAILED'),
         rawStatus: statusStr,
-        confidenceScore: isMatch ? 0.96 : 0.0,
+        confidenceScore: typeof res.similarity === 'number' ? res.similarity : (isMatch ? 1.0 : 0.0),
         statusMessage: res.message || (isMatch ? 'Face biometric frame verified successfully.' : 'Face verification failed.'),
       };
     } catch (err) {
@@ -85,22 +86,25 @@ export const verificationService = {
     lat,
     lng,
     sessionId,
-    accuracyMeters
+    accuracyMeters,
+    timestamp,
+    attemptId
   ) {
     try {
       const res = await apiClient.post('/api/student/location/verify', {
         sessionId,
+        attemptId: attemptId || undefined,
         latitude: lat,
         longitude: lng,
-        accuracyMeters: accuracyMeters || 10.0,
-        accuracy: accuracyMeters || 10.0,
+        accuracy: accuracyMeters ?? null,
+        timestamp: timestamp ?? null,
       });
 
       const isVerified = res.verified === true || res.status === 'LOCATION_VALID';
       return {
         isWithinRange: isVerified,
         status: isVerified ? 'VERIFIED' : 'FAILED',
-        rawStatus: isVerified ? 'LOCATION_VALID' : 'OUT_OF_BOUNDS',
+        rawStatus: res.status || (isVerified ? 'LOCATION_VALID' : 'LOCATION_OUTSIDE_RADIUS'),
         distanceMeters: res.distanceMeters,
         statusMessage: res.message || (isVerified ? 'Location verified within session attendance area.' : 'Location verification failed.'),
       };
@@ -109,40 +113,46 @@ export const verificationService = {
       return {
         isWithinRange: false,
         status: 'FAILED',
-        rawStatus: 'OUT_OF_BOUNDS',
+        rawStatus: err?.response?.data?.status || 'LOCATION_INVALID',
         statusMessage: msg,
       };
     }
   },
 
-  async verifyDevice(deviceSignals) {
+  async verifyDevice(deviceSignals, sessionId, attemptId) {
     try {
-      const signals = deviceSignals || {
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser',
-        platform: typeof navigator !== 'undefined' ? navigator.platform : 'Desktop',
-        language: typeof navigator !== 'undefined' ? navigator.language : 'en-US',
-        screenDimensions: typeof window !== 'undefined' ? `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth || 24}` : '1920x1080x24',
-        timezone: typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC',
-        hardwareConcurrency: typeof navigator !== 'undefined' ? String(navigator.hardwareConcurrency || 4) : '4',
-        deviceMemory: typeof navigator !== 'undefined' && (navigator).deviceMemory ? String((navigator).deviceMemory) : '8',
-        touchSupport: typeof navigator !== 'undefined' ? String(navigator.maxTouchPoints || 0) : '0',
-        deviceLabel: typeof navigator !== 'undefined' ? `${navigator.platform || 'Desktop'} Web Browser` : 'Primary Device',
+      const signals = {
+        ...(deviceSignals || {
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser',
+          platform: typeof navigator !== 'undefined' ? navigator.platform : 'Desktop',
+          language: typeof navigator !== 'undefined' ? navigator.language : 'en-US',
+          screenDimensions: typeof window !== 'undefined' ? `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth || 24}` : '1920x1080x24',
+          timezone: typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC',
+          hardwareConcurrency: typeof navigator !== 'undefined' ? String(navigator.hardwareConcurrency || 4) : '4',
+          deviceMemory: typeof navigator !== 'undefined' && (navigator).deviceMemory ? String((navigator).deviceMemory) : '8',
+          touchSupport: typeof navigator !== 'undefined' ? String(navigator.maxTouchPoints || 0) : '0',
+          deviceLabel: typeof navigator !== 'undefined' ? `${navigator.platform || 'Desktop'} Web Browser` : 'Primary Device',
+        }),
+        ...(sessionId ? { sessionId } : {}),
+        ...(attemptId ? { attemptId } : {}),
       };
 
-      const res = await apiClient.post('/api/student/device/enroll', signals);
-      const isOk = res.status === 'COMPLETED' || res.enrolled === true;
+      const res = await apiClient.post('/api/student/device/verify', signals);
+      const rawStatus = res.rawStatus || res.status || 'DEVICE_MISMATCH';
+      const isOk = res.verified === true || res.status === 'DEVICE_VALID' || res.status === 'DEVICE_RECOGNIZED';
+      const isSuspicious = rawStatus === 'NEW_DEVICE';
       return {
         isRecognized: isOk,
-        status: isOk ? 'VERIFIED' : 'SUSPICIOUS',
-        rawStatus: isOk ? 'DEVICE_RECOGNIZED' : 'NEW_DEVICE',
-        statusMessage: res.message || 'Device signals verified successfully.',
+        status: isOk ? 'VERIFIED' : (isSuspicious ? 'SUSPICIOUS' : 'FAILED'),
+        rawStatus: isOk ? 'DEVICE_RECOGNIZED' : rawStatus,
+        statusMessage: res.message || (isOk ? 'Device fingerprint verified successfully.' : 'Device verification failed.'),
       };
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Device verification failed.';
       return {
         isRecognized: false,
         status: 'FAILED',
-        rawStatus: 'DEVICE_MISMATCH',
+        rawStatus: err?.response?.data?.status || 'DEVICE_MISMATCH',
         statusMessage: msg,
       };
     }
@@ -170,26 +180,18 @@ export const verificationService = {
       const profile = await apiClient.get('/api/student/profile');
       const studentUserId = profile.userId || profile.id;
 
-      const rawFace = stepData.rawFaceStatus && stepData.rawFaceStatus !== 'NOT_AVAILABLE'
-        ? stepData.rawFaceStatus
-        : (stepData.faceVerified ? 'FACE_MATCH' : 'FACE_MISMATCH');
-      const rawDevice = stepData.rawDeviceStatus && stepData.rawDeviceStatus !== 'NOT_AVAILABLE'
-        ? stepData.rawDeviceStatus
-        : (stepData.deviceVerified ? 'DEVICE_RECOGNIZED' : 'NEW_DEVICE');
-      const rawLocation = stepData.rawLocationStatus && stepData.rawLocationStatus !== 'NOT_AVAILABLE'
-        ? stepData.rawLocationStatus
-        : (stepData.locationVerified ? 'LOCATION_VALID' : 'OUT_OF_BOUNDS');
-
-      // 2. Submit multi-signal update to ATTENDANCE-SERVICE
+      // 2. Request server-authoritative evaluation (never send client-side face/device/location statuses)
       const updateRes = await apiClient.put('/api/student/attendance/location-status', {
         sessionId: sessionId,
+        attemptId: stepData.attemptId || undefined,
         studentUserId: studentUserId,
-        faceStatus: rawFace,
-        deviceStatus: rawDevice,
-        locationStatus: rawLocation,
       });
 
       const attemptId = updateRes.verificationAttemptId || updateRes.attemptId || stepData.attemptId;
+      const rawQr = updateRes.qrStatus || 'NOT_AVAILABLE';
+      const rawFace = updateRes.faceStatus || 'NOT_AVAILABLE';
+      const rawDevice = updateRes.deviceStatus || 'NOT_AVAILABLE';
+      const rawLocation = updateRes.locationStatus || 'NOT_AVAILABLE';
 
       // 3. Evaluate Fraud Service Assessment
       let fraudAssessment = null;
@@ -208,7 +210,7 @@ export const verificationService = {
       }
 
       const decision = fraudAssessment?.decision || updateRes.overallStatus || 'PENDING';
-      const riskLevel = fraudAssessment?.riskLevel || (decision === 'SAFE' ? 'LOW' : decision === 'SUSPICIOUS' ? 'MEDIUM' : 'HIGH');
+      const riskLevel = fraudAssessment?.riskLevel || (decision === 'SAFE' ? 'LOW' : decision === 'SUSPICIOUS' ? 'HIGH' : decision === 'REJECTED' ? 'CRITICAL' : 'MEDIUM');
       const attendanceStatus = decision === 'SAFE' ? 'PRESENT' : decision === 'SUSPICIOUS' ? 'PENDING_REVIEW' : decision === 'REJECTED' ? 'REJECTED' : 'PENDING';
 
       return {
@@ -219,24 +221,26 @@ export const verificationService = {
         attendanceStatus: attendanceStatus,
         fraudStatus: decision,
         riskLevel: riskLevel,
-        riskScore: riskLevel === 'LOW' ? 5 : riskLevel === 'HIGH' ? 65 : riskLevel === 'CRITICAL' ? 95 : 25,
-        rawQrStatus: 'QR_VALID',
+        riskScore: fraudAssessment?.riskScore ?? null,
+        rawQrStatus: rawQr,
         rawFaceStatus: rawFace,
         rawDeviceStatus: rawDevice,
         rawLocationStatus: rawLocation,
         mlAnomalyScore: mlData?.anomaly_score ?? null,
         mlAnomalyLabel: mlData?.anomaly_label ?? null,
-        failedStep: decision === 'REJECTED' ? (rawFace === 'FACE_MISMATCH' ? 'FACE' : rawLocation === 'OUT_OF_BOUNDS' ? 'LOCATION' : 'DEVICE') : null,
+        failedStep: decision === 'REJECTED' ? (rawFace !== 'FACE_MATCH' ? 'FACE' : rawLocation !== 'LOCATION_VALID' ? 'LOCATION' : rawDevice !== 'DEVICE_RECOGNIZED' && rawDevice !== 'DEVICE_VALID' ? 'DEVICE' : 'QR') : null,
         verificationSummary: {
-          qrStatus: 'VERIFIED',
-          faceStatus: rawFace === 'FACE_MATCH' ? 'VERIFIED' : 'FAILED',
-          locationStatus: rawLocation === 'LOCATION_VALID' ? 'VERIFIED' : 'FAILED',
-          deviceStatus: rawDevice === 'DEVICE_RECOGNIZED' ? 'VERIFIED' : rawDevice === 'NEW_DEVICE' ? 'SUSPICIOUS' : 'FAILED',
+          qrStatus: rawQr === 'QR_VALID' ? 'VERIFIED' : 'FAILED',
+          faceStatus: rawFace === 'FACE_MATCH' ? 'VERIFIED' : rawFace === 'NOT_AVAILABLE' || rawFace === 'SERVICE_UNAVAILABLE' ? 'PENDING' : 'FAILED',
+          locationStatus: rawLocation === 'LOCATION_VALID' ? 'VERIFIED' : rawLocation === 'NOT_AVAILABLE' ? 'PENDING' : 'FAILED',
+          deviceStatus: rawDevice === 'DEVICE_RECOGNIZED' || rawDevice === 'DEVICE_VALID' ? 'VERIFIED' : rawDevice === 'NEW_DEVICE' ? 'SUSPICIOUS' : rawDevice === 'NOT_AVAILABLE' ? 'PENDING' : 'FAILED',
         },
         message: decision === 'SAFE'
           ? 'Multi-factor verification complete. Attendance recorded as PRESENT.'
           : decision === 'SUSPICIOUS'
           ? 'Attendance flagged for review due to new device or signal warning.'
+          : decision === 'PENDING'
+          ? 'Attendance verification is incomplete and remains PENDING.'
           : 'Attendance verification REJECTED by fraud security engine.',
       };
     } catch (err) {

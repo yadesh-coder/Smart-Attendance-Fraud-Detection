@@ -1,10 +1,12 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from pydantic import BaseModel
 
 from typing import Optional, List
 
 import base64
+
+from app.security import get_current_user
 
 from app.services.face_service import FaceService
 
@@ -34,7 +36,7 @@ class FaceVerificationRequest(BaseModel):
 
 @router.post("/embedding", status_code=status.HTTP_200_OK)
 
-def generate_face_embedding(body: FaceEmbeddingRequest):
+def generate_face_embedding(body: FaceEmbeddingRequest, current_user: dict = Depends(get_current_user)):
 
     img_str = body.image or body.frameBase64
 
@@ -160,7 +162,7 @@ def generate_face_embedding(body: FaceEmbeddingRequest):
 
 @router.post("/verify", status_code=status.HTTP_200_OK)
 
-def verify_face_comparison(body: FaceVerificationRequest):
+def verify_face_comparison(body: FaceVerificationRequest, current_user: dict = Depends(get_current_user)):
 
     if not body.storedEmbedding:
 

@@ -41,8 +41,10 @@ public class FacultyDashboardController {
 
         try {
             Long pCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_fraud_db.fraud_assessments " +
-                "WHERE decision IN ('SUSPICIOUS', 'REJECTED')", Long.class);
+                "SELECT COUNT(*) FROM attendance_fraud_db.fraud_assessments fa " +
+                "JOIN attendance_db.attendance_sessions s ON fa.session_id COLLATE utf8mb4_0900_ai_ci = s.session_id COLLATE utf8mb4_0900_ai_ci " +
+                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+                "WHERE LOWER(f.email) = LOWER(?) AND fa.decision IN ('SUSPICIOUS', 'REJECTED')", Long.class, email);
             if (pCnt != null) totalProxies = pCnt;
         } catch (Exception e) {
             // Ignore if schema unreachable
@@ -100,35 +102,18 @@ public class FacultyDashboardController {
 
     @GetMapping("/fraud-alerts")
     public ResponseEntity<List<Map<String, Object>>> getFraudAlerts() {
-        List<Map<String, Object>> alerts = new ArrayList<>();
-        try {
-            alerts = jdbcTemplate.queryForList(
-                "SELECT id, attempt_id AS attemptId, student_user_id AS studentUserId, " +
-                "decision, risk_score AS riskScore, evaluated_at AS timestamp " +
-                "FROM attendance_fraud_db.fraud_assessments WHERE decision IN ('SUSPICIOUS', 'REJECTED') " +
-                "ORDER BY id DESC LIMIT 20"
-            );
-        } catch (Exception e) {
-            // Return empty list if query unavailable
-        }
-        return ResponseEntity.ok(alerts);
+        String email = getAuthenticatedUserEmail();
+        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, email));
     }
 
     @GetMapping("/fraud-alerts/{id}")
     public ResponseEntity<Map<String, Object>> getFraudAlertById(@PathVariable String id) {
-        try {
-            List<Map<String, Object>> list = jdbcTemplate.queryForList(
-                "SELECT id, attempt_id AS attemptId, student_user_id AS studentUserId, " +
-                "decision, risk_score AS riskScore, evaluated_at AS timestamp " +
-                "FROM attendance_fraud_db.fraud_assessments WHERE id = ?", id
-            );
-            if (!list.isEmpty()) {
-                return ResponseEntity.ok(list.get(0));
-            }
-        } catch (Exception e) {
-            // Fallthrough
+        String email = getAuthenticatedUserEmail();
+        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, email);
+        if (record == null) {
+            return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(record);
     }
 
     private String getAuthenticatedUserEmail() {

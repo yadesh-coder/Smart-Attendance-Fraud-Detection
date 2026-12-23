@@ -60,6 +60,16 @@ public class StudentAttendanceController {
     @PutMapping("/location-status")
     public ResponseEntity<QrValidationResponse> updateLocationStatus(@RequestBody Map<String, Object> body,
                                                                        @RequestHeader(value = "Authorization", required = false) String bearerToken) {
+        return evaluateServerSignals(body, bearerToken);
+    }
+
+    @PostMapping("/evaluate")
+    public ResponseEntity<QrValidationResponse> evaluateVerification(@RequestBody Map<String, Object> body,
+                                                                     @RequestHeader(value = "Authorization", required = false) String bearerToken) {
+        return evaluateServerSignals(body, bearerToken);
+    }
+
+    private ResponseEntity<QrValidationResponse> evaluateServerSignals(Map<String, Object> body, String bearerToken) {
         String sessionId = body != null ? (String) body.get("sessionId") : null;
         if (sessionId == null || sessionId.isBlank()) {
             throw new AttendanceException("Session ID is required.", HttpStatus.BAD_REQUEST);
@@ -79,12 +89,24 @@ public class StudentAttendanceController {
             }
         }
 
-        Long studentUserId = authenticatedUserId;
-        String locationStatus = body != null ? (String) body.get("locationStatus") : null;
-        String faceStatus = body != null ? (String) body.get("faceStatus") : null;
-        String deviceStatus = body != null ? (String) body.get("deviceStatus") : null;
-        QrValidationResponse response = attendanceService.updateVerificationAttemptSignals(sessionId, studentUserId, faceStatus, deviceStatus, locationStatus, bearerToken);
+        // Security rule: reject client-supplied verification status tampering
+        if (body != null && (hasNonNullValue(body.get("faceStatus"))
+                || hasNonNullValue(body.get("deviceStatus"))
+                || hasNonNullValue(body.get("locationStatus"))
+                || hasNonNullValue(body.get("qrStatus")))) {
+            throw new AttendanceException(
+                    "Forbidden: Client-supplied verification statuses are not trusted. Complete verification through the respective services.",
+                    HttpStatus.FORBIDDEN
+            );
+        }
+
+        String attemptId = body != null && body.get("attemptId") != null ? String.valueOf(body.get("attemptId")) : null;
+        QrValidationResponse response = attendanceService.evaluateAttemptFromServerSignals(sessionId, attemptId, authenticatedUserId, bearerToken);
         return ResponseEntity.ok(response);
+    }
+
+    private boolean hasNonNullValue(Object val) {
+        return val != null && !String.valueOf(val).isBlank() && !"null".equalsIgnoreCase(String.valueOf(val));
     }
 
     @GetMapping("/history")

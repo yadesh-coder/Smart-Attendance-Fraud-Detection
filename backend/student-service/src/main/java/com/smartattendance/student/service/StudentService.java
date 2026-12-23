@@ -172,7 +172,7 @@ public class StudentService {
         StudentEntity student = studentRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new StudentException("Student record not found.", HttpStatus.NOT_FOUND));
 
-        FaceEnrollmentEntity face = faceEnrollmentRepository.findByStudentId(student.getId())
+        FaceEnrollmentEntity face = findLatestFaceEnrollment(student.getId())
                 .orElse(new FaceEnrollmentEntity(student.getId()));
 
         DeviceEnrollmentEntity device = deviceEnrollmentRepository.findByStudentId(student.getId())
@@ -196,12 +196,14 @@ public class StudentService {
         StudentEntity student = studentRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new StudentException("Student record not found.", HttpStatus.NOT_FOUND));
 
-        FaceEnrollmentEntity face = faceEnrollmentRepository.findByStudentId(student.getId())
+        FaceEnrollmentEntity face = findLatestFaceEnrollment(student.getId())
                 .orElseGet(() -> new FaceEnrollmentEntity(student.getId()));
 
         if (templateReference != null && !templateReference.isBlank()) {
+            String normalizedTemplate = validateAndNormalize512Embedding(templateReference);
             face.setStatus("COMPLETED");
-            face.setTemplateReference(templateReference);
+            face.setModelVersion("buffalo_sc (ArcFace 512D)");
+            face.setTemplateReference(normalizedTemplate);
             face.setEnrolledAt(LocalDateTime.now());
             faceEnrollmentRepository.save(face);
         } else {
@@ -218,7 +220,7 @@ public class StudentService {
         StudentEntity student = studentRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new StudentException("Student record not found.", HttpStatus.NOT_FOUND));
 
-        var faceOpt = faceEnrollmentRepository.findByStudentId(student.getId());
+        var faceOpt = findLatestFaceEnrollment(student.getId());
         if (faceOpt.isEmpty() || !"COMPLETED".equals(faceOpt.get().getStatus()) || faceOpt.get().getTemplateReference() == null || faceOpt.get().getTemplateReference().isBlank()) {
             return java.util.Map.of("enrolled", false, "status", "FACE_ENROLLMENT_REQUIRED");
         }
@@ -228,6 +230,37 @@ public class StudentService {
                 "status", "COMPLETED",
                 "templateReference", faceOpt.get().getTemplateReference()
         );
+    }
+
+    private java.util.Optional<FaceEnrollmentEntity> findLatestFaceEnrollment(Long studentId) {
+        List<FaceEnrollmentEntity> matches = faceEnrollmentRepository.findByStudentIdOrderByIdDesc(studentId);
+        return (matches == null || matches.isEmpty()) ? java.util.Optional.empty() : java.util.Optional.of(matches.get(0));
+    }
+
+    private String validateAndNormalize512Embedding(String templateReference) {
+        String trimmed = templateReference.trim();
+        if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+            throw new StudentException("Invalid face template format: expected 512-dimensional ArcFace vector.", HttpStatus.BAD_REQUEST);
+        }
+        String inner = trimmed.substring(1, trimmed.length() - 1).trim();
+        if (inner.isEmpty()) {
+            throw new StudentException("Invalid face template format: empty embedding vector.", HttpStatus.BAD_REQUEST);
+        }
+        String[] parts = inner.split(",");
+        if (parts.length != 512) {
+            throw new StudentException("Invalid face template dimension: expected 512 values, got " + parts.length + ".", HttpStatus.BAD_REQUEST);
+        }
+        for (String part : parts) {
+            try {
+                double val = Double.parseDouble(part.trim());
+                if (!Double.isFinite(val)) {
+                    throw new StudentException("Invalid face template values: non-finite embedding element.", HttpStatus.BAD_REQUEST);
+                }
+            } catch (NumberFormatException ex) {
+                throw new StudentException("Invalid face template format: non-numeric embedding element.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        return trimmed;
     }
 
     @Transactional
@@ -259,7 +292,7 @@ public class StudentService {
     }
 
     private void checkAndCompleteOverallEnrollment(StudentEntity student) {
-        FaceEnrollmentEntity face = faceEnrollmentRepository.findByStudentId(student.getId()).orElse(null);
+        FaceEnrollmentEntity face = findLatestFaceEnrollment(student.getId()).orElse(null);
         DeviceEnrollmentEntity device = deviceEnrollmentRepository.findByStudentId(student.getId()).orElse(null);
 
         if (face != null && "COMPLETED".equals(face.getStatus()) &&
@@ -311,8 +344,53 @@ public class StudentService {
         deleteStudent(id, bearerToken);
     }
 
+    @Transactional
+    public StudentResponse resetStudentDevice(Long id, String facultyEmail) {
+        StudentEntity student = studentRepository.findById(id)
+                .or(() -> studentRepository.findByUserId(id))
+                .orElseThrow(() -> new StudentException("Student record not found for ID: " + id, HttpStatus.NOT_FOUND));
+
+        String email = student.getEmail();
+        Long studentId = student.getId();
+
+        // 1. Reset active device enrollment in attendance_student_db (preserve record, clear active hash)
+        DeviceEnrollmentEntity studentDevice = deviceEnrollmentRepository.findByStudentId(studentId)
+                .orElseGet(() -> new DeviceEnrollmentEntity(studentId));
+        studentDevice.setStatus("PENDING");
+        studentDevice.setDeviceFingerprintHash(null);
+        studentDevice.setDeviceLabel(null);
+        studentDevice.setEnrolledAt(null);
+        deviceEnrollmentRepository.save(studentDevice);
+
+        // 2. Mark student overall enrollment IN_PROGRESS so controlled re-enrollment occurs cleanly
+        student.setEnrollmentStatus("IN_PROGRESS");
+        StudentEntity savedStudent = studentRepository.save(student);
+
+        // 3. Reset device binding in attendance_device_db to RESET_REQUIRED and record faculty audit entry
+        String resetMarker = "RESET_PENDING_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        try {
+            jdbcTemplate.update(
+                    "UPDATE attendance_device_db.device_enrollments SET status = 'RESET_REQUIRED', device_fingerprint_hash = ?, updated_at = NOW() WHERE LOWER(student_email) = LOWER(?)",
+                    resetMarker, email
+            );
+            jdbcTemplate.update(
+                    "INSERT INTO attendance_device_db.device_verification_attempts " +
+                    "(attempt_id, student_user_id, student_email, status, reason, verified_at, created_at) " +
+                    "VALUES (?, ?, ?, 'FACULTY_DEVICE_RESET', ?, NOW(), NOW())",
+                    "DEV_RST_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(),
+                    student.getUserId(),
+                    email,
+                    "Device reset approved by faculty: " + facultyEmail
+            );
+        } catch (Exception ex) {
+            throw new StudentException("Failed to reset device binding in device service database: " + ex.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+
+        return mapToResponse(savedStudent);
+    }
+
     private StudentResponse mapToResponse(StudentEntity entity) {
-        String faceStatus = faceEnrollmentRepository.findByStudentId(entity.getId())
+        String faceStatus = findLatestFaceEnrollment(entity.getId())
                 .map(FaceEnrollmentEntity::getStatus)
                 .orElse("PENDING");
 

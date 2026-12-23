@@ -10,17 +10,56 @@ export const AuthProvider = ({ children }) => {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    // Check localStorage for saved session
-    const savedUser = localStorage.getItem('smart_attendance_user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        setUser(parsed);
-      } catch {
+    let isMounted = true;
+
+    const initializeAuth = async () => {
+      const token = localStorage.getItem('smart_attendance_token');
+      if (!token || token.startsWith('demo-token-')) {
+        localStorage.removeItem('smart_attendance_token');
         localStorage.removeItem('smart_attendance_user');
+        if (isMounted) {
+          setUser(null);
+          setIsLoading(false);
+        }
+        return;
       }
-    }
-    setIsLoading(false);
+
+      try {
+        const verifiedUser = await authService.getCurrentUser();
+        if (isMounted && verifiedUser && verifiedUser.role) {
+          setUser(verifiedUser);
+          localStorage.setItem('smart_attendance_user', JSON.stringify(verifiedUser));
+        } else if (isMounted) {
+          localStorage.removeItem('smart_attendance_token');
+          localStorage.removeItem('smart_attendance_user');
+          setUser(null);
+        }
+      } catch {
+        localStorage.removeItem('smart_attendance_token');
+        localStorage.removeItem('smart_attendance_user');
+        if (isMounted) {
+          setUser(null);
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    initializeAuth();
+
+    const handleStorageChange = (event) => {
+      if (event.key === 'smart_attendance_token' || event.key === 'smart_attendance_user' || event.key === null) {
+        initializeAuth();
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('storage', handleStorageChange);
+    };
   }, []);
 
   const login = async (credentials) => {
@@ -30,6 +69,7 @@ export const AuthProvider = ({ children }) => {
       const response = await authService.login(credentials);
       setUser(response.user);
       localStorage.setItem('smart_attendance_user', JSON.stringify(response.user));
+      return response.user;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid credentials or login failed';
       setError(msg);

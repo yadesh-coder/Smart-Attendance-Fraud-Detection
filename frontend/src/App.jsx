@@ -72,6 +72,9 @@ const RootRedirect = () => {
   }
 
   if (user.mustChangePassword) {
+    if (user.role === 'ADMIN') {
+      return <Navigate to="/admin/profile" replace />;
+    }
     if (user.role === 'STUDENT') {
       return <Navigate to="/student/change-password" replace />;
     }

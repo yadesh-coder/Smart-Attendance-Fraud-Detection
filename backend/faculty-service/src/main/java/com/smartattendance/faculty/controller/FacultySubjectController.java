@@ -95,12 +95,25 @@ public class FacultySubjectController {
     @GetMapping("/{subjectId}/students")
     @PreAuthorize("hasAnyRole('FACULTY', 'ADMIN')")
     public ResponseEntity<List<Long>> getAssignedStudentUserIds(@PathVariable String subjectId) {
-        List<Long> assigned = subjectService.getAssignedStudentUserIds(subjectId);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        Long facultyUserIdOrNull = isAdmin ? null : getAuthenticatedUserId();
+        List<Long> assigned = subjectService.getAssignedStudentUserIds(subjectId, facultyUserIdOrNull);
         return ResponseEntity.ok(assigned);
     }
 
     @GetMapping("/by-code/{subjectId}/assigned-students/{studentUserId}")
     public ResponseEntity<Map<String, Boolean>> checkStudentAssignment(@PathVariable String subjectId, @PathVariable Long studentUserId) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isStudent = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_STUDENT".equals(a.getAuthority()));
+        if (isStudent) {
+            Long authUserId = getAuthenticatedUserId();
+            if (!authUserId.equals(studentUserId)) {
+                throw new FacultyException("Access denied: Students can only check their own subject assignments.", HttpStatus.FORBIDDEN);
+            }
+        }
         boolean isAssigned = subjectService.isStudentAssignedToSubject(subjectId, studentUserId);
         return ResponseEntity.ok(Collections.singletonMap("assigned", isAssigned));
     }

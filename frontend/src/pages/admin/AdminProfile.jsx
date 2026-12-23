@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
@@ -8,15 +9,16 @@ import { StatusBadge } from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
-import { Shield, Mail, Key, User, Save, Lock } from 'lucide-react';
+import { Shield, Mail, Key, User, Save, Lock, ShieldAlert } from 'lucide-react';
 
 export const AdminProfile = () => {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, updateUser } = useAuth();
   const { addToast } = useToast();
 
   const [profileData, setProfileData] = useState({
     name: user?.name || 'System Administrator',
-    email: user?.email || 'admin@college.edu',
+    email: user?.email || '',
     phone: '+1 (555) 019-2834',
   });
 
@@ -71,8 +73,15 @@ export const AdminProfile = () => {
         passwordData.newPassword
       );
       if (ok) {
+        const wasForced = Boolean(user?.mustChangePassword);
+        updateUser({ mustChangePassword: false });
         addToast('success', 'Password Changed', 'Administrator password updated successfully.');
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
+        if (wasForced) {
+          navigate('/admin/dashboard', { replace: true });
+        }
+      } else {
+        addToast('error', 'Password Change Failed', 'Could not update password. Please verify your current password.');
       }
     } catch {
       addToast('error', 'Password Change Failed', 'Could not update password. Please check your credentials.');
@@ -87,6 +96,18 @@ export const AdminProfile = () => {
         title="Admin Profile"
         subtitle="View and manage administrative profile, access credentials, and security settings."
       />
+
+      {user?.mustChangePassword && (
+        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-300 text-xs flex items-start space-x-3">
+          <ShieldAlert className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+          <div>
+            <p className="font-bold">First-Login Password Update Mandatory</p>
+            <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300/90">
+              For security reasons, you must change your initial administrator password before accessing the Admin Dashboard or managing accounts.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Profile Card */}
@@ -114,10 +135,11 @@ export const AdminProfile = () => {
             />
 
             <FormInput
-              label="Institutional Email"
-              type="email"
+              label="Username / Institutional Email"
+              type="text"
               value={profileData.email}
               onChange={(e) => setProfileData({ ...profileData, email: e.target.value })}
+              readOnly
             />
 
             <FormInput

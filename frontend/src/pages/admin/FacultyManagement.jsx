@@ -1,17 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
 import { EmptyState } from '../../components/common/EmptyState';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ErrorState } from '../../components/common/ErrorState';
-import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { SearchBar } from '../../components/tables/SearchBar';
 import { Filter } from '../../components/tables/Filter';
 import { DataTable } from '../../components/tables/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { useToast } from '../../context/ToastContext';
-import { UserPlus, Eye, Edit, Trash2 } from 'lucide-react';
+import { UserPlus, Eye, Edit, Trash2, AlertCircle } from 'lucide-react';
 import { adminService } from '../../services/adminService';
 
 export const FacultyManagement = () => {
@@ -25,10 +25,17 @@ export const FacultyManagement = () => {
   const [error, setError] = useState(false);
   const [facultyList, setFacultyList] = useState([]);
 
-  // Delete modal state
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [facultyToDelete, setFacultyToDelete] = useState(null);
+  // Row-anchored delete confirmation state keyed by faculty member ID
+  const [selectedFacultyId, setSelectedFacultyId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState(null);
+  const removeButtonRefs = useRef({});
+  const popoverRef = useRef(null);
+
+  const facultyToDelete =
+    selectedFacultyId != null
+      ? facultyList.find((item) => item.id === selectedFacultyId) || null
+      : null;
 
   const fetchFaculty = async () => {
     setLoading(true);
@@ -47,9 +54,112 @@ export const FacultyManagement = () => {
     fetchFaculty();
   }, []);
 
+  const handleCloseDeletePopover = useCallback(() => {
+    if (deleting) return;
+    setSelectedFacultyId(null);
+    setPopoverCoords(null);
+  }, [deleting]);
+
+  const updatePopoverPosition = useCallback(() => {
+    if (selectedFacultyId == null) {
+      setPopoverCoords(null);
+      return;
+    }
+
+    const anchorEl = removeButtonRefs.current[selectedFacultyId];
+    if (!anchorEl || !document.body.contains(anchorEl)) {
+      setPopoverCoords(null);
+      return;
+    }
+
+    const anchorRect = anchorEl.getBoundingClientRect();
+    const popoverRect = popoverRef.current?.getBoundingClientRect();
+    const popoverWidth = popoverRect?.width || 320;
+    const popoverHeight = popoverRect?.height || 168;
+    const gap = 10;
+    const margin = 12;
+
+    const spaceLeft = anchorRect.left - margin;
+    const spaceRight = window.innerWidth - anchorRect.right - margin;
+
+    let placement = 'left';
+    let left;
+    let top;
+
+    if (spaceLeft >= popoverWidth + gap) {
+      placement = 'left';
+      left = anchorRect.left - popoverWidth - gap;
+      top = anchorRect.top + anchorRect.height / 2 - popoverHeight / 2;
+    } else if (spaceRight >= popoverWidth + gap) {
+      placement = 'right';
+      left = anchorRect.right + gap;
+      top = anchorRect.top + anchorRect.height / 2 - popoverHeight / 2;
+    } else {
+      const fitsBelow = anchorRect.bottom + gap + popoverHeight <= window.innerHeight - margin;
+      placement = fitsBelow ? 'bottom' : 'top';
+      left = anchorRect.right - popoverWidth;
+      top = fitsBelow
+        ? anchorRect.bottom + gap
+        : anchorRect.top - popoverHeight - gap;
+    }
+
+    const maxLeft = Math.max(margin, window.innerWidth - popoverWidth - margin);
+    const maxTop = Math.max(margin, window.innerHeight - popoverHeight - margin);
+    left = Math.min(Math.max(margin, left), maxLeft);
+    top = Math.min(Math.max(margin, top), maxTop);
+
+    const arrowTop = Math.min(
+      Math.max(18, anchorRect.top + anchorRect.height / 2 - top),
+      popoverHeight - 18
+    );
+
+    setPopoverCoords({ top, left, placement, arrowTop });
+  }, [selectedFacultyId]);
+
+  useLayoutEffect(() => {
+    if (selectedFacultyId == null) return;
+    updatePopoverPosition();
+  }, [selectedFacultyId, facultyList, search, departmentFilter, statusFilter, updatePopoverPosition]);
+
+  useEffect(() => {
+    if (selectedFacultyId == null) return;
+
+    const handleReposition = () => updatePopoverPosition();
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') handleCloseDeletePopover();
+    };
+    const handleClickOutside = (e) => {
+      const popoverEl = popoverRef.current;
+      const anchorEl = removeButtonRefs.current[selectedFacultyId];
+      if (
+        popoverEl &&
+        !popoverEl.contains(e.target) &&
+        (!anchorEl || !anchorEl.contains(e.target))
+      ) {
+        handleCloseDeletePopover();
+      }
+    };
+
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleClickOutside);
+
+    return () => {
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [selectedFacultyId, updatePopoverPosition, handleCloseDeletePopover]);
+
   const handleOpenDeleteModal = (faculty) => {
-    setFacultyToDelete(faculty);
-    setDeleteModalOpen(true);
+    if (deleting) return;
+    if (selectedFacultyId === faculty.id) {
+      handleCloseDeletePopover();
+      return;
+    }
+    setSelectedFacultyId(faculty.id);
   };
 
   const handleConfirmDelete = async () => {
@@ -68,8 +178,8 @@ export const FacultyManagement = () => {
       addToast('error', 'Removal Failed', err?.message || 'Failed to communicate with administrative backend.');
     } finally {
       setDeleting(false);
-      setDeleteModalOpen(false);
-      setFacultyToDelete(null);
+      setSelectedFacultyId(null);
+      setPopoverCoords(null);
     }
   };
 
@@ -141,14 +251,27 @@ export const FacultyManagement = () => {
           >
             Edit
           </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            icon={<Trash2 className="w-3.5 h-3.5" />}
-            onClick={() => handleOpenDeleteModal(f)}
+          <span
+            ref={(el) => {
+              if (el) {
+                removeButtonRefs.current[f.id] = el;
+              } else {
+                delete removeButtonRefs.current[f.id];
+              }
+            }}
+            className="inline-flex"
           >
-            Remove
-          </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              onClick={() => handleOpenDeleteModal(f)}
+              aria-haspopup="dialog"
+              aria-expanded={selectedFacultyId === f.id}
+            >
+              Remove
+            </Button>
+          </span>
         </div>
       ),
     },
@@ -224,22 +347,71 @@ export const FacultyManagement = () => {
         />
       )}
 
-      <ConfirmDialog
-        isOpen={deleteModalOpen}
-        onClose={() => {
-          if (!deleting) {
-            setDeleteModalOpen(false);
-            setFacultyToDelete(null);
-          }
-        }}
-        onConfirm={handleConfirmDelete}
-        title="Remove Faculty?"
-        message={`This permanently removes the faculty account for ${facultyToDelete?.name || 'this faculty member'} and associated faculty-owned data. This action cannot be undone.`}
-        confirmLabel="Remove Faculty"
-        cancelLabel="Cancel"
-        isDanger={true}
-        isLoading={deleting}
-      />
+      {facultyToDelete &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-modal="false"
+            aria-label={`Remove ${facultyToDelete.name || 'faculty member'}`}
+            data-faculty-id={facultyToDelete.id}
+            style={{
+              position: 'fixed',
+              top: popoverCoords ? `${popoverCoords.top}px` : '-9999px',
+              left: popoverCoords ? `${popoverCoords.left}px` : '-9999px',
+              visibility: popoverCoords ? 'visible' : 'hidden',
+            }}
+            className="z-50 w-80 max-w-[calc(100vw-24px)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {popoverCoords?.placement === 'left' && (
+              <span
+                aria-hidden="true"
+                style={{ top: `${popoverCoords.arrowTop}px` }}
+                className="absolute -right-1.5 -translate-y-1/2 w-3 h-3 rotate-45 bg-white dark:bg-slate-900 border-t border-r border-slate-200 dark:border-slate-700"
+              />
+            )}
+            {popoverCoords?.placement === 'right' && (
+              <span
+                aria-hidden="true"
+                style={{ top: `${popoverCoords.arrowTop}px` }}
+                className="absolute -left-1.5 -translate-y-1/2 w-3 h-3 rotate-45 bg-white dark:bg-slate-900 border-b border-l border-slate-200 dark:border-slate-700"
+              />
+            )}
+            <div className="flex items-start space-x-3">
+              <div className="p-2 rounded-full shrink-0 bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
+                <AlertCircle className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Remove Faculty?
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  Permanently remove <span className="font-semibold">{facultyToDelete.name || 'this faculty member'}</span> and associated faculty-owned data? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end space-x-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCloseDeletePopover}
+                disabled={deleting}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleConfirmDelete}
+                isLoading={deleting}
+              >
+                Remove Faculty
+              </Button>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

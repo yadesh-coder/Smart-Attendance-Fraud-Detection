@@ -48,4 +48,13 @@ public class JwtTokenProvider {
         }
         return null;
     }
+
+    public boolean isMustChangePasswordFromToken(String token) {
+        Claims claims = Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token).getPayload();
+        Object val = claims.get("mustChangePassword");
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        }
+        return val != null && Boolean.parseBoolean(String.valueOf(val));
+    }
 }

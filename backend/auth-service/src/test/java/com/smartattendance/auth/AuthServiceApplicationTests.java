@@ -256,4 +256,58 @@ class AuthServiceApplicationTests {
                         .content(json))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void testUsernameLoginAndRbacRestrictions() throws Exception {
+        UserEntity adminUsername = new UserEntity("custom_admin", "Custom Admin", passwordEncoder.encode("StrongPass#1"), Role.ADMIN, AccountStatus.ACTIVE, false);
+        userRepository.save(adminUsername);
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"custom_admin\",\"password\":\"StrongPass#1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("custom_admin"))
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.accessToken").exists());
+
+        String studentToken = tokenProvider.generateToken(initialPassStudent.getId(), initialPassStudent.getEmail(), initialPassStudent.getRole());
+
+        // Student cannot deactivate users
+        mockMvc.perform(put("/api/auth/users/deactivate")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"custom_admin\"}"))
+                .andExpect(status().isForbidden());
+
+        // Student cannot create users
+        mockMvc.perform(post("/api/auth/admin/users")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"spoof@college.edu\",\"password\":\"Pass123!\",\"role\":\"ADMIN\"}"))
+                .andExpect(status().isForbidden());
+
+        // Student cannot overwrite another user's profile name
+        mockMvc.perform(put("/api/auth/users/profile")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"custom_admin\",\"name\":\"Hacked\"}"))
+                .andExpect(status().isForbidden());
+
+        // User with mustChangePassword=true cannot access /api/auth/admin/users until password is changed
+        UserEntity pendingAdmin = new UserEntity("pending_admin", "Pending Admin", passwordEncoder.encode("InitPass#1"), Role.ADMIN, AccountStatus.ACTIVE, true);
+        userRepository.save(pendingAdmin);
+        String pendingAdminToken = tokenProvider.generateToken(pendingAdmin.getId(), pendingAdmin.getEmail(), pendingAdmin.getRole(), true);
+
+        mockMvc.perform(post("/api/auth/admin/users")
+                        .header("Authorization", "Bearer " + pendingAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"blocked@college.edu\",\"password\":\"Pass123!\",\"role\":\"FACULTY\"}"))
+                .andExpect(status().isForbidden());
+
+        // Deleted user's JWT is rejected with 401
+        String deletedToken = tokenProvider.generateToken(99999L, "deleted_user@college.edu", Role.ADMIN, false);
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + deletedToken))
+                .andExpect(status().isUnauthorized());
+    }
 }

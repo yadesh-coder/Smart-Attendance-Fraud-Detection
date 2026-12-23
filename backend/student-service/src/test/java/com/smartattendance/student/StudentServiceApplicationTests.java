@@ -267,4 +267,56 @@ class StudentServiceApplicationTests {
                 .andExpect(jsonPath("$.rawMacAddress").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
     }
+
+    @Test
+    void test16_Valid512DFaceTemplatePersistsAndHandlesDuplicateUpdate() throws Exception {
+        studentRepository.save(new StudentEntity(3L, "STU1003", "Student User", "student@college.edu", "123", "CS", "BTech", "1", "A"));
+
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < 512; i++) {
+            sb.append(String.format(java.util.Locale.ROOT, "%.8f", (i + 1) * 0.00123456));
+            if (i < 511) sb.append(",");
+        }
+        sb.append("]");
+        String valid512Template = sb.toString();
+
+        // Length > 5000 chars verifies persistence does not truncate at varchar(255)
+        org.junit.jupiter.api.Assertions.assertTrue(valid512Template.length() > 5000);
+
+        String body = "{\"templateReference\":\"" + valid512Template + "\"}";
+
+        mockMvc.perform(post("/api/student/enrollment/face")
+                        .header("Authorization", studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.faceEnrollmentStatus", is("COMPLETED")));
+
+        mockMvc.perform(get("/api/student/enrollment/face/stored-template")
+                        .header("Authorization", studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enrolled", is(true)))
+                .andExpect(jsonPath("$.status", is("COMPLETED")))
+                .andExpect(jsonPath("$.templateReference", is(valid512Template)));
+
+        // Duplicate/re-enrollment updates cleanly without error
+        mockMvc.perform(post("/api/student/enrollment/face")
+                        .header("Authorization", studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.faceEnrollmentStatus", is("COMPLETED")));
+    }
+
+    @Test
+    void test17_InvalidFaceTemplateDimensionRejectedWith400() throws Exception {
+        studentRepository.save(new StudentEntity(3L, "STU1003", "Student User", "student@college.edu", "123", "CS", "BTech", "1", "A"));
+
+        mockMvc.perform(post("/api/student/enrollment/face")
+                        .header("Authorization", studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"templateReference\":\"[0.1,0.2,0.3]\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("512")));
+    }
 }

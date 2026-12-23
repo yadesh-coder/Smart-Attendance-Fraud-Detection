@@ -80,8 +80,16 @@ export const LocationVerificationPage = () => {
     navigator.geolocation.getCurrentPosition(
       async (position) => {
         const { latitude, longitude, accuracy } = position.coords;
+        const gpsTimestamp = position.timestamp || Date.now();
         try {
-          const result = await verificationService.verifyGeolocation(latitude, longitude, targetSessionId, accuracy);
+          const result = await verificationService.verifyGeolocation(
+            latitude,
+            longitude,
+            targetSessionId,
+            accuracy,
+            gpsTimestamp,
+            stepData.attemptId
+          );
 
           if (result.status === 'VERIFIED' || result.isWithinRange) {
             updateStepData({
@@ -89,6 +97,7 @@ export const LocationVerificationPage = () => {
               latitude,
               longitude,
               locationStatus: 'VERIFIED',
+              rawLocationStatus: 'LOCATION_VALID',
             });
 
             setStatus('VERIFIED');
@@ -99,13 +108,14 @@ export const LocationVerificationPage = () => {
             }, 800);
           } else {
             setStatus('FAILED');
-            const msg = (result.rawStatus) === 'LOCATION_OUTSIDE_RADIUS'
+            const msg = result.rawStatus === 'LOCATION_OUTSIDE_RADIUS'
               ? 'Your current location is outside the allowed attendance radius.'
-              : (result.statusMessage || 'Your current location is outside the allowed attendance radius.');
+              : (result.statusMessage || 'Location verification failed.');
             setErrorMessage(msg);
             updateStepData({
               locationVerified: false,
               locationStatus: 'FAILED',
+              rawLocationStatus: result.rawStatus || 'LOCATION_OUTSIDE_RADIUS',
             });
           }
         } catch (err) {

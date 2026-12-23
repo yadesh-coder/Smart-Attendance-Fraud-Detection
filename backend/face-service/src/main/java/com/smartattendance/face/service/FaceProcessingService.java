@@ -23,10 +23,13 @@ public class FaceProcessingService {
     private static final String ML_SERVICE_URL = "http://localhost:8090/api/ml/face/embedding";
 
     private final StudentServiceClient studentServiceClient;
+    private final AttendanceServiceClient attendanceServiceClient;
     private final RestTemplate restTemplate;
 
-    public FaceProcessingService(StudentServiceClient studentServiceClient) {
+    public FaceProcessingService(StudentServiceClient studentServiceClient,
+                                 AttendanceServiceClient attendanceServiceClient) {
         this.studentServiceClient = studentServiceClient;
+        this.attendanceServiceClient = attendanceServiceClient;
         this.restTemplate = new RestTemplate();
     }
 
@@ -40,7 +43,7 @@ public class FaceProcessingService {
             throw new FaceProcessingException("No image frame provided for face enrollment.", HttpStatus.BAD_REQUEST);
         }
 
-        Map<String, Object> mlResult = callMlServiceEmbedding(imageB64);
+        Map<String, Object> mlResult = callMlServiceEmbedding(imageB64, bearerToken);
         String status = (String) mlResult.get("status");
 
         if ("SERVICE_UNAVAILABLE".equals(status)) {
@@ -87,7 +90,7 @@ public class FaceProcessingService {
             String imageB64 = prepareBase64Image(null, frameB64);
             if (imageB64 != null && !imageB64.isBlank()) {
                 try {
-                    Map<String, Object> mlResult = callMlServiceEmbedding(imageB64);
+                    Map<String, Object> mlResult = callMlServiceEmbedding(imageB64, bearerToken);
                     if ("OK".equals(mlResult.get("status")) && Boolean.TRUE.equals(mlResult.get("verified"))) {
                         @SuppressWarnings("unchecked")
                         List<Double> emb = (List<Double>) mlResult.get("embedding");
@@ -136,6 +139,10 @@ public class FaceProcessingService {
     }
 
     public Map<String, Object> verifyFace(MultipartFile file, String frameBase64, String sessionId, String studentEmail, String bearerToken) {
+        return verifyFace(file, frameBase64, sessionId, null, null, studentEmail, bearerToken);
+    }
+
+    public Map<String, Object> verifyFace(MultipartFile file, String frameBase64, String sessionId, String attemptId, Long studentUserId, String studentEmail, String bearerToken) {
         if (studentEmail == null || studentEmail.isBlank()) {
             throw new FaceProcessingException("Authenticated student identity required.", HttpStatus.UNAUTHORIZED);
         }
@@ -148,6 +155,7 @@ public class FaceProcessingService {
         boolean isEnrolled = Boolean.TRUE.equals(enrolledObj) || "COMPLETED".equals(stored != null ? stored.get("status") : null);
 
         if (!isEnrolled) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "NOT_ENROLLED", bearerToken);
             return Map.of(
                 "status", "FACE_ENROLLMENT_REQUIRED",
                 "verified", false,
@@ -160,6 +168,7 @@ public class FaceProcessingService {
         String storedTemplateRef = (String) stored.get("templateReference");
         List<Double> storedEmbedding = deserializeEmbedding(storedTemplateRef);
         if (storedEmbedding == null || storedEmbedding.isEmpty()) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "NOT_ENROLLED", bearerToken);
             return Map.of(
                 "status", "FACE_ENROLLMENT_REQUIRED",
                 "verified", false,
@@ -172,6 +181,7 @@ public class FaceProcessingService {
         // 2. Decode live captured frame
         String imageB64 = prepareBase64Image(file, frameBase64);
         if (imageB64 == null || imageB64.isBlank()) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_INVALID", bearerToken);
             return Map.of(
                 "status", "FACE_INVALID",
                 "verified", false,
@@ -182,7 +192,7 @@ public class FaceProcessingService {
         }
 
         // 3. Call ML-SERVICE for ArcFace embedding of live image
-        Map<String, Object> mlResult = callMlServiceEmbedding(imageB64);
+        Map<String, Object> mlResult = callMlServiceEmbedding(imageB64, bearerToken);
         String mlStatus = (String) mlResult.get("status");
         int facesDetected = mlResult.get("facesDetected") instanceof Number ? ((Number) mlResult.get("facesDetected")).intValue() : 0;
         String frameId = String.valueOf(mlResult.getOrDefault("frameId", "FRM_UNKNOWN"));
@@ -192,6 +202,7 @@ public class FaceProcessingService {
 
         if ("SERVICE_UNAVAILABLE".equals(mlStatus)) {
             System.err.println("Face verification diagnostic: ML-SERVICE is unavailable.");
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "SERVICE_UNAVAILABLE", bearerToken);
             return Map.of(
                 "status", "SERVICE_UNAVAILABLE",
                 "verified", false,
@@ -205,6 +216,7 @@ public class FaceProcessingService {
         if ("FACE_NOT_DETECTED".equals(mlStatus) || facesDetected == 0) {
             System.out.println(String.format("Face verification diagnostic: requestId=%s, studentId=%s, frameId=%s, frameTimestamp=%s, imageDimensions=%s, imageByteLength=%s, detector=SCRFD, model=ArcFace, modelFile=w600k_mbf.onnx, faceCount=0, result=FACE_NOT_DETECTED",
                     requestId, studentEmail, frameId, frameTimestamp, imageDimensions, imageByteLength));
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_NOT_DETECTED", bearerToken);
             return Map.of(
                 "status", "FACE_NOT_DETECTED",
                 "verified", false,
@@ -218,6 +230,7 @@ public class FaceProcessingService {
         if ("MULTIPLE_FACES".equals(mlStatus) || "MULTIPLE_FACES_DETECTED".equals(mlStatus) || facesDetected > 1) {
             System.out.println(String.format("Face verification diagnostic: requestId=%s, studentId=%s, frameId=%s, frameTimestamp=%s, imageDimensions=%s, imageByteLength=%s, detector=SCRFD, model=ArcFace, modelFile=w600k_mbf.onnx, faceCount=%d, result=MULTIPLE_FACES_DETECTED",
                     requestId, studentEmail, frameId, frameTimestamp, imageDimensions, imageByteLength, facesDetected));
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "MULTIPLE_FACES_DETECTED", bearerToken);
             return Map.of(
                 "status", "MULTIPLE_FACES_DETECTED",
                 "verified", false,
@@ -229,6 +242,7 @@ public class FaceProcessingService {
         }
 
         if (!"OK".equals(mlStatus) || !Boolean.TRUE.equals(mlResult.get("verified"))) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_INVALID", bearerToken);
             return Map.of(
                 "status", "INVALID_FACE_FRAME",
                 "verified", false,
@@ -242,6 +256,7 @@ public class FaceProcessingService {
         @SuppressWarnings("unchecked")
         List<Double> liveEmbedding = (List<Double>) mlResult.get("embedding");
         if (liveEmbedding == null || liveEmbedding.isEmpty()) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_INVALID", bearerToken);
             return Map.of(
                 "status", "INVALID_FACE_FRAME",
                 "verified", false,
@@ -263,6 +278,7 @@ public class FaceProcessingService {
                 requestId, studentEmail, storedEmbedding.size(), liveEmbedding.size(), storedNorm, liveNorm, frameId, frameTimestamp, imageDimensions, imageByteLength, similarity, SIMILARITY_THRESHOLD, isMatch ? "FACE_MATCH" : "FACE_MISMATCH"));
 
         if (isMatch) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_MATCH", bearerToken);
             return Map.of(
                 "status", "FACE_MATCH",
                 "verified", true,
@@ -276,6 +292,7 @@ public class FaceProcessingService {
                 "message", "Face biometric verified successfully against stored enrollment."
             );
         } else {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "FACE_MISMATCH", bearerToken);
             return Map.of(
                 "status", "FACE_MISMATCH",
                 "verified", false,
@@ -291,10 +308,19 @@ public class FaceProcessingService {
         }
     }
 
-    private Map<String, Object> callMlServiceEmbedding(String imageB64) {
+    private void recordFaceSignalIfSession(String sessionId, String attemptId, Long studentUserId, String status, String bearerToken) {
+        if (sessionId != null && !sessionId.isBlank()) {
+            attendanceServiceClient.recordFaceSignal(sessionId, attemptId, studentUserId, status, bearerToken);
+        }
+    }
+
+    private Map<String, Object> callMlServiceEmbedding(String imageB64, String bearerToken) {
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
+            if (bearerToken != null && !bearerToken.isBlank()) {
+                headers.set("Authorization", bearerToken.startsWith("Bearer ") ? bearerToken : "Bearer " + bearerToken);
+            }
             Map<String, String> body = Map.of("image", imageB64);
             HttpEntity<Map<String, String>> request = new HttpEntity<>(body, headers);
 

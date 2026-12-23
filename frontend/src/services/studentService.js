@@ -192,6 +192,7 @@ export const studentService = {
       let lat = coords?.latitude;
       let lon = coords?.longitude;
       let acc = coords?.accuracy;
+      let ts = coords?.timestamp;
 
       if (!lat || !lon) {
         const position = await new Promise((resolve, reject) => {
@@ -199,18 +200,20 @@ export const studentService = {
             reject(new Error('LOCATION_UNAVAILABLE'));
             return;
           }
-          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000, enableHighAccuracy: true });
+          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000, enableHighAccuracy: true, maximumAge: 0 });
         });
         lat = position.coords.latitude;
         lon = position.coords.longitude;
         acc = position.coords.accuracy;
+        ts = position.timestamp || Date.now();
       }
 
       const res = await apiClient.post('/api/student/location/verify', {
         sessionId,
         latitude: lat,
         longitude: lon,
-        accuracy: acc || 10.0,
+        accuracy: acc ?? null,
+        timestamp: ts ?? null,
       });
 
       return {

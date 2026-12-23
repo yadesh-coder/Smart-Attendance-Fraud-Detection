@@ -5,12 +5,14 @@ import com.smartattendance.student.dto.StudentResponse;
 import com.smartattendance.student.service.StudentService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/faculty/students")
+@PreAuthorize("hasRole('FACULTY')")
 public class FacultyStudentController {
 
     private final StudentService studentService;
@@ -54,5 +56,13 @@ public class FacultyStudentController {
             @RequestHeader(value = "Authorization", required = false) String bearerToken) {
         studentService.deleteStudent(id, bearerToken);
         return ResponseEntity.ok(java.util.Collections.singletonMap("message", "Student account and enrollment records successfully deleted."));
+    }
+
+    @PostMapping("/{id}/device/reset")
+    public ResponseEntity<StudentResponse> resetStudentDevice(@PathVariable Long id) {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        String facultyEmail = auth != null ? auth.getName() : "FACULTY";
+        StudentResponse updated = studentService.resetStudentDevice(id, facultyEmail);
+        return ResponseEntity.ok(updated);
     }
 }
