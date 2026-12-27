@@ -34,7 +34,7 @@ export const StudentVerification = () => {
         {activeSession ? (
           <div className="space-y-4">
             <div className="flex items-center space-x-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs">
-              <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <BookOpen className="w-5 h-5 text-[#D4FF00] shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
                   {activeSession.subjectCode} - {activeSession.subjectName}
@@ -54,7 +54,7 @@ export const StudentVerification = () => {
               <div className="space-y-2 text-xs">
                 <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40">
                   <div className="flex items-center space-x-2.5">
-                    <QrCode className="w-4 h-4 text-blue-500" />
+                    <QrCode className="w-4 h-4 text-[#D4FF00]" />
                     <span className="font-semibold text-slate-800 dark:text-slate-200">1. QR Code Scan</span>
                   </div>
                   <StatusBadge status={stepData.qrStatus} />
@@ -78,7 +78,7 @@ export const StudentVerification = () => {
 
                 <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40">
                   <div className="flex items-center space-x-2.5">
-                    <Smartphone className="w-4 h-4 text-purple-500" />
+                    <Smartphone className="w-4 h-4 text-[#D4FF00]" />
                     <span className="font-semibold text-slate-800 dark:text-slate-200">4. Hardware Device Binding</span>
                   </div>
                   <StatusBadge status={stepData.deviceStatus} />

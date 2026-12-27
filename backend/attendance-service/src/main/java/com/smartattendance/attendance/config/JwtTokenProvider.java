@@ -14,8 +14,8 @@ public class JwtTokenProvider {
 
     private final SecretKey secretKey;
 
-    public JwtTokenProvider(@Value("${jwt.secret:smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum}") String jwtSecret) {
-        this.secretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+    public JwtTokenProvider(@Value("${jwt.secret}") String jwtSecret) {
+        byte[] kb = jwtSecret != null ? jwtSecret.getBytes(StandardCharsets.UTF_8) : new byte[0]; if (kb.length < 32) { throw new IllegalStateException("JWT_SECRET must be at least 32 bytes."); } this.secretKey = Keys.hmacShaKeyFor(kb);
     }
 
     public boolean validateToken(String token) {

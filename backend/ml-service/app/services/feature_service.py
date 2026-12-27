@@ -1,16 +1,99 @@
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
-from app.database import fetch_one, fetch_all, execute_insert_or_update
+from zoneinfo import ZoneInfo
+from app.config import settings
+from app.database import fetch_one, fetch_all, execute_insert_or_update, connection_scope
 
 from app.services.anomaly_service import AnomalyService
 
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def normalize_to_utc(value) -> datetime:
+    """Convert a datetime or ISO string to timezone-aware UTC using settings.DB_TIMEZONE for naive values."""
+    if value is None:
+        return datetime.now(timezone.utc)
+    if isinstance(value, str):
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    else:
+        dt = value
+    if dt.tzinfo is None:
+        db_tz_name = getattr(settings, "DB_TIMEZONE", "UTC") or "UTC"
+        try:
+            db_tz = ZoneInfo(db_tz_name)
+        except Exception:
+            db_tz = timezone.utc
+        dt = dt.replace(tzinfo=db_tz)
+    return dt.astimezone(timezone.utc)
+
+
+def encode_device_signals(device_status: str | None) -> tuple[int | None, int | None]:
+    """Encode device verification status into (device_known, device_change_indicator) matching FraudAssessmentService."""
+    if not device_status:
+        return None, None
+    s = device_status.strip().upper()
+    if not s or s in _UNAVAILABLE_SIGNAL_STATUSES:
+        return None, None
+    if s in ("DEVICE_RECOGNIZED", "DEVICE_VALID"):
+        return 1, 0
+    if s in ("NEW_DEVICE", "DEVICE_MISMATCH", "NOT_ENROLLED"):
+        return 0, 1
+    return None, None
+
+_VALID_SIGNAL_STATUSES = {
+    "QR_VALID",
+    "FACE_MATCH",
+    "DEVICE_VALID",
+    "DEVICE_RECOGNIZED",
+    "LOCATION_VALID",
+    "VERIFIED",
+    "VALID",
+}
+
+_FAILED_SIGNAL_STATUSES = {
+    "QR_INVALID",
+    "QR_EXPIRED",
+    "FACE_MISMATCH",
+    "NO_FACE_DETECTED",
+    "FACE_NOT_DETECTED",
+    "MULTIPLE_FACES",
+    "MULTIPLE_FACES_DETECTED",
+    "FACE_INVALID",
+    "INVALID_FACE_FRAME",
+    "NOT_ENROLLED",
+    "FACE_ENROLLMENT_REQUIRED",
+    "DEVICE_MISMATCH",
+    "NEW_DEVICE",
+    "OUT_OF_BOUNDS",
+    "LOCATION_OUT_OF_BOUNDS",
+    "LOCATION_OUTSIDE_RADIUS",
+    "LOCATION_INVALID",
+    "LOCATION_STALE",
+    "LOCATION_UNCERTAIN",
+    "SESSION_LOCATION_UNAVAILABLE",
+    "LOCATION_SPOOFED",
+    "FAILED",
+    "INVALID",
+}
+
+_UNAVAILABLE_SIGNAL_STATUSES = {
+    "NOT_AVAILABLE",
+    "UNAVAILABLE",
+    "SERVICE_UNAVAILABLE",
+    "PENDING",
+}
+
+
 def encode_signal_status(status_str: str | None) -> int | None:
-    if not status_str or status_str.upper() in ["NOT_AVAILABLE", "UNAVAILABLE", "PENDING"]:
+    if not status_str:
         return None
-    s = status_str.upper()
-    if s in ["QR_VALID", "FACE_MATCH", "DEVICE_VALID", "DEVICE_RECOGNIZED", "LOCATION_VALID", "VERIFIED", "VALID"]:
+    s = status_str.strip().upper()
+    if not s or s in _UNAVAILABLE_SIGNAL_STATUSES:
+        return None
+    if s in _VALID_SIGNAL_STATUSES:
         return 1
-    if s in ["QR_INVALID", "FACE_MISMATCH", "NO_FACE_DETECTED", "MULTIPLE_FACES", "NOT_ENROLLED", "DEVICE_MISMATCH", "NEW_DEVICE", "OUT_OF_BOUNDS", "LOCATION_SPOOFED", "FAILED", "INVALID"]:
+    if s in _FAILED_SIGNAL_STATUSES:
         return 0
     return None
 
@@ -18,6 +101,14 @@ class FeatureService:
 
     @staticmethod
     def generate_features_for_attempt(attempt_id: str) -> dict:
+        # Reuse a single pooled TLS connection across all DB lookups when fetch helpers are real
+        use_scope = getattr(fetch_one, "__module__", "") == "app.database"
+        scope_ctx = connection_scope("attendance_db") if use_scope else nullcontext()
+        with scope_ctx:
+            return FeatureService._generate_features_in_scope(attempt_id)
+
+    @staticmethod
+    def _generate_features_in_scope(attempt_id: str) -> dict:
         # 1. Fetch verification attempt from attendance_db.attendance_verification_attempts
         attempt = fetch_one(
             "attendance_db",
@@ -29,14 +120,12 @@ class FeatureService:
 
         student_user_id = attempt["student_user_id"]
         session_id = attempt["session_id"]
-        created_at = attempt.get("created_at") or datetime.now(timezone.utc)
+        raw_created_at = attempt.get("created_at") or datetime.now(timezone.utc)
+        created_at_utc = normalize_to_utc(raw_created_at)
+        created_at_ist = created_at_utc.astimezone(_IST)
 
-        if isinstance(created_at, str):
-            created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-
-        # Timezone check for future timestamps
+        # Timezone-aware check for future timestamps (allow 5m clock skew)
         now_utc = datetime.now(timezone.utc)
-        created_at_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
         if (created_at_utc - now_utc).total_seconds() > 300:
             raise ValueError("Invalid timestamp: Timestamp is in the future")
 
@@ -76,20 +165,9 @@ class FeatureService:
             if loc_acc is not None and loc_acc < 0:
                 raise ValueError("Negative location accuracy is invalid")
 
-        # 5. Device signal is derived from the verification attempt
+        # 5. Device signal is derived from the verification attempt (parity with Java FraudAssessmentService)
         device_status = attempt.get("device_status")
-        if not device_status or device_status.upper() in ["NOT_AVAILABLE", "UNAVAILABLE", "PENDING"]:
-            device_known = None
-            device_change_indicator = None
-        elif device_status.upper() == "DEVICE_RECOGNIZED":
-            device_known = 1
-            device_change_indicator = 0
-        elif device_status.upper() in ["NEW_DEVICE", "DEVICE_MISMATCH", "NOT_ENROLLED"]:
-            device_known = 0
-            device_change_indicator = 1
-        else:
-            device_known = None
-            device_change_indicator = None
+        device_known, device_change_indicator = encode_device_signals(device_status)
 
         # 6. Fetch fraud assessment from attendance_fraud_db.fraud_assessments
         fraud_ass = fetch_one(
@@ -125,9 +203,9 @@ class FeatureService:
         device_valid = encode_signal_status(attempt.get("device_status"))
         location_valid = encode_signal_status(attempt.get("location_status"))
 
-        # 8. Temporal Features
-        attendance_hour = created_at.hour
-        attendance_day_of_week = created_at.isoweekday()  # 1=Mon, 7=Sun
+        # 8. Temporal Features (always computed in Asia/Kolkata IST for parity with FraudAssessmentService)
+        attendance_hour = created_at_ist.hour
+        attendance_day_of_week = created_at_ist.isoweekday()  # 1=Mon, 7=Sun
 
         # 9. Historical Aggregates
         session_count_res = fetch_one(
@@ -152,30 +230,27 @@ class FeatureService:
         student_recent_attendance_count = recent_att_res["count"] if recent_att_res else 0
 
         # Time since previous attendance
+        db_ts_param = raw_created_at if isinstance(raw_created_at, datetime) and raw_created_at.tzinfo is None else created_at_utc.replace(tzinfo=None)
         prev_att = fetch_one(
             "attendance_db",
             "SELECT marked_at FROM attendance_records WHERE student_user_id = %s AND marked_at < %s ORDER BY marked_at DESC LIMIT 1",
-            (student_user_id, created_at)
+            (student_user_id, db_ts_param)
         )
         time_since_previous_attendance = None
         if prev_att and prev_att.get("marked_at"):
-            prev_ts = prev_att["marked_at"]
-            if isinstance(prev_ts, str):
-                prev_ts = datetime.fromisoformat(prev_ts.replace("Z", "+00:00"))
-            time_since_previous_attendance = int((created_at - prev_ts).total_seconds() / 60)
+            prev_ts_utc = normalize_to_utc(prev_att["marked_at"])
+            time_since_previous_attendance = max(0, int((created_at_utc - prev_ts_utc).total_seconds() / 60))
 
         # Time since previous session
         prev_sess = fetch_one(
             "attendance_db",
             "SELECT created_at FROM attendance_sessions WHERE subject_id = %s AND created_at < %s ORDER BY created_at DESC LIMIT 1",
-            (subject_id, created_at)
+            (subject_id, db_ts_param)
         )
         time_since_previous_session = None
         if prev_sess and prev_sess.get("created_at"):
-            ps_ts = prev_sess["created_at"]
-            if isinstance(ps_ts, str):
-                ps_ts = datetime.fromisoformat(ps_ts.replace("Z", "+00:00"))
-            time_since_previous_session = int((created_at - ps_ts).total_seconds() / 60)
+            ps_ts_utc = normalize_to_utc(prev_sess["created_at"])
+            time_since_previous_session = max(0, int((created_at_utc - ps_ts_utc).total_seconds() / 60))
 
         feature_record = {
             "feature_id": feature_id,
@@ -184,7 +259,7 @@ class FeatureService:
             "student_user_id": student_user_id,
             "subject_id": subject_id,
             "feature_version": "v1",
-            "timestamp": created_at.isoformat() if isinstance(created_at, datetime) else str(created_at),
+            "timestamp": created_at_utc.isoformat(),
             "qr_valid": qr_valid,
             "face_valid": face_valid,
             "device_valid": device_valid,
@@ -244,7 +319,7 @@ class FeatureService:
         params = (
             feature_record["feature_id"], feature_record["attempt_id"], feature_record["session_id"],
             feature_record["student_user_id"], feature_record["subject_id"], feature_record["feature_version"],
-            created_at,
+            created_at_utc.replace(tzinfo=None),
             feature_record["qr_valid"], feature_record["face_valid"], feature_record["device_valid"], feature_record["location_valid"],
             feature_record["location_distance_meters"], feature_record["location_accuracy_meters"],
             feature_record["device_known"], feature_record["device_change_indicator"],

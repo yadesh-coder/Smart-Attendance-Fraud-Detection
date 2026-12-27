@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { normalizeCollegeEmail } from '../utils/emailValidation';
 
 export const authService = {
   /**
@@ -7,7 +8,7 @@ export const authService = {
    */
   async login(credentials) {
     const response = await apiClient.post('/api/auth/login', {
-      email: credentials?.email?.trim(),
+      email: normalizeCollegeEmail(credentials?.email),
       password: credentials?.password,
     });
 
@@ -30,8 +31,8 @@ export const authService = {
     };
   },
 
-  async getCurrentUser() {
-    return await apiClient.get('/api/auth/me');
+  async getCurrentUser(options) {
+    return await apiClient.get('/api/auth/me', undefined, options);
   },
 
   async logout() {

@@ -47,7 +47,7 @@ public class SecurityConfig {
                 })
             )
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/**").permitAll()
+                .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                 .requestMatchers("/api/faculty/attendance/**").hasRole("FACULTY")
                 .requestMatchers("/api/student/attendance/**").hasRole("STUDENT")
                 .anyRequest().authenticated()

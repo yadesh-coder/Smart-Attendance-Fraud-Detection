@@ -104,32 +104,50 @@ export const StudentAttendance = () => {
                     <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
                       {record.subjectCode ? `${record.subjectCode} - ` : ''}{record.subjectName}
                     </td>
-                    <td className="p-3.5 text-slate-600 dark:text-slate-400">
+                    <td className="p-3.5 text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
                       {record.date}
                     </td>
-                    <td className="p-3.5 text-slate-600 dark:text-slate-400 font-mono">
+                    <td className="p-3.5 text-slate-600 dark:text-slate-400 font-mono whitespace-nowrap tabular-nums">
                       {record.time}
                     </td>
                     <td className="p-3.5">
                       <StatusBadge status={record.status || record.attendanceStatus || 'NOT_MARKED'} />
                     </td>
                     <td className="p-3.5">
-                      <VerificationStatus status={record.verificationStatus || (record.status === 'PRESENT' || record.attendanceStatus === 'PRESENT' ? 'VERIFIED' : 'PENDING')} />
+                      <VerificationStatus
+                        status={
+                          record.verificationStatus &&
+                          !['NOT_AVAILABLE', 'PENDING'].includes(String(record.verificationStatus).toUpperCase())
+                            ? record.verificationStatus
+                            : String(record.status || record.attendanceStatus || '').toUpperCase() === 'ABSENT' && !record.verificationAttemptId
+                              ? 'NOT_ATTEMPTED'
+                              : String(record.status || record.attendanceStatus || '').toUpperCase() === 'PRESENT'
+                                ? 'VERIFIED'
+                                : (record.verificationStatus || 'PENDING')
+                        }
+                      />
                     </td>
                     <td className="p-3.5">
-                      <FraudStatusBadge status={record.fraudStatus || record.decision || 'SAFE'} />
+                      <FraudStatusBadge
+                        status={
+                          record.fraudStatus ||
+                          record.decision ||
+                          (String(record.status || record.attendanceStatus || '').toUpperCase() === 'ABSENT' ? 'ABSENT' : 'PENDING')
+                        }
+                      />
                     </td>
                     <td className="p-3.5">
                       <RiskBadge riskLevel={record.riskLevel} />
                     </td>
-                    <td className="p-3.5 text-right">
+                    <td className="p-3.5 text-right whitespace-nowrap">
                       <Button
                         variant="outline"
                         size="sm"
+                        className="whitespace-nowrap"
                         icon={<Eye className="w-3.5 h-3.5" />}
                         onClick={() => navigate(`/student/attendance/${record.id}`)}
                       >
-                        View Details
+                        View
                       </Button>
                     </td>
                   </tr>

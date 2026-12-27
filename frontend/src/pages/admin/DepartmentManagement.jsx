@@ -96,7 +96,7 @@ export const DepartmentManagement = () => {
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 max-w-md w-full shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
               <div className="flex items-center space-x-2">
-                <Building2 className="w-5 h-5 text-blue-600" />
+                <Building2 className="w-5 h-5 text-[#D4FF00]" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Add New Academic Department</h3>
               </div>
               <button onClick={() => setIsAddOpen(false)} className="text-slate-400 hover:text-slate-600">

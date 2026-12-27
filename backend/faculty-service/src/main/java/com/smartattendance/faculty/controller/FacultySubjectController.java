@@ -104,18 +104,30 @@ public class FacultySubjectController {
     }
 
     @GetMapping("/by-code/{subjectId}/assigned-students/{studentUserId}")
+    @PreAuthorize("hasAnyRole('FACULTY', 'ADMIN', 'STUDENT')")
     public ResponseEntity<Map<String, Boolean>> checkStudentAssignment(@PathVariable String subjectId, @PathVariable Long studentUserId) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        boolean isStudent = auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_STUDENT".equals(a.getAuthority()));
-        if (isStudent) {
+        boolean isAdmin = hasRole(auth, "ROLE_ADMIN");
+        boolean isFaculty = hasRole(auth, "ROLE_FACULTY");
+        boolean isStudent = hasRole(auth, "ROLE_STUDENT");
+
+        Long facultyOwnerFilter = null;
+        if (isStudent && !isAdmin && !isFaculty) {
             Long authUserId = getAuthenticatedUserId();
             if (!authUserId.equals(studentUserId)) {
                 throw new FacultyException("Access denied: Students can only check their own subject assignments.", HttpStatus.FORBIDDEN);
             }
+        } else if (isFaculty && !isAdmin) {
+            facultyOwnerFilter = getAuthenticatedUserId();
         }
-        boolean isAssigned = subjectService.isStudentAssignedToSubject(subjectId, studentUserId);
+
+        boolean isAssigned = subjectService.isStudentAssignedToSubject(subjectId, studentUserId, facultyOwnerFilter);
         return ResponseEntity.ok(Collections.singletonMap("assigned", isAssigned));
+    }
+
+    private boolean hasRole(Authentication auth, String role) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> role.equals(a.getAuthority()));
     }
 
     @SuppressWarnings("unchecked")

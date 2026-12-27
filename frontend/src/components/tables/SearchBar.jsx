@@ -8,8 +8,8 @@ export const SearchBar = ({
   className = '',
 }) => {
   return (
-    <div className={`relative w-full max-w-xs ${className}`}>
-      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+    <div className={`relative w-full max-w-sm ${className}`}>
+      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#858B92]">
         <Search className="w-4 h-4" />
       </div>
       <input
@@ -17,12 +17,14 @@ export const SearchBar = ({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="w-full text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 pl-9 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all"
+        className="w-full text-[13px] rounded-[10px] border border-[#303236] bg-[#111315] text-[#F5F5F5] placeholder-[#6B7077] pl-9 pr-8 py-2 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/20 focus:border-[#D4FF00] transition-all"
       />
       {value && (
         <button
+          type="button"
           onClick={() => onChange('')}
-          className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          aria-label="Clear search"
+          className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#858B92] hover:text-[#F5F5F5] cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>

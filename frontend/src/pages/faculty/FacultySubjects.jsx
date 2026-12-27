@@ -69,7 +69,7 @@ export const FacultySubjects = () => {
     {
       header: 'Subject Code',
       cell: (s) => (
-        <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+        <span className="font-mono text-xs font-bold text-[#D4FF00]">
           {s.code}
         </span>
       ),

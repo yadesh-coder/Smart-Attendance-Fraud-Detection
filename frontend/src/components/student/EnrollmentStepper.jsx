@@ -22,7 +22,7 @@ export const EnrollmentStepper = ({
 
           let badgeColor = 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700';
           if (isCurrent) {
-            badgeColor = 'bg-blue-600 text-white border-blue-600 shadow-xs shadow-blue-500/30';
+            badgeColor = 'bg-[#D4FF00] text-[#0B0D0E] border-[#D4FF00]';
           } else if (isDone) {
             badgeColor = 'bg-emerald-500 text-white border-emerald-500';
           }
@@ -37,7 +37,7 @@ export const EnrollmentStepper = ({
               <span
                 className={`text-[11px] font-semibold leading-tight hidden sm:block ${
                   isCurrent
-                    ? 'text-blue-600 dark:text-blue-400 font-bold'
+                    ? 'text-[#D4FF00] font-bold'
                     : isDone
                     ? 'text-slate-800 dark:text-slate-200'
                     : 'text-slate-400'

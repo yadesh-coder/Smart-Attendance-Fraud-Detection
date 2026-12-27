@@ -4,21 +4,26 @@ from contextlib import asynccontextmanager
 import py_eureka_client.eureka_client as eureka_client
 
 from app.config import settings
+from app.database import close_pools, start_background_warmup
 from app.routes import health, features, predict, face
+from app.services.anomaly_service import AnomalyService
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    AnomalyService.is_loaded()
+    start_background_warmup()
     try:
         await eureka_client.init_async(
-            eureka_server="http://localhost:8761/eureka",
+            eureka_server=settings.EUREKA_SERVER.rstrip("/"),
             app_name=settings.SERVICE_NAME,
             instance_port=settings.PORT,
             instance_host="127.0.0.1"
         )
-        print(f"Registered {settings.SERVICE_NAME} on port {settings.PORT} with Eureka at http://localhost:8761/eureka")
+        print(f"Registered {settings.SERVICE_NAME} on port {settings.PORT} with Eureka at {settings.EUREKA_SERVER}")
     except Exception as e:
         print(f"Eureka registration warning: {e}")
     yield
+    close_pools()
     try:
         await eureka_client.stop_async()
     except Exception:

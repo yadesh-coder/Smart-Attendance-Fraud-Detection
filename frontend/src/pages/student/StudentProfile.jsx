@@ -14,6 +14,8 @@ export const StudentProfile = () => {
 
   const [enrollmentStatus, setEnrollmentStatus] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState(null);
 
   const [passwordData, setPasswordData] = useState({
     currentPassword: '',
@@ -25,17 +27,54 @@ export const StudentProfile = () => {
   const [passwordError, setPasswordError] = useState(null);
 
   React.useEffect(() => {
-    studentService.getEnrollmentStatus().then((res) => {
-      setEnrollmentStatus(res);
-      if (res.enrollmentCompleted && !user?.isFirstTimeSetupComplete) {
-        updateUser({ isFirstTimeSetupComplete: true });
-      }
-    }).catch(() => {});
+    let isMounted = true;
 
-    studentService.getStudentProfile().then((p) => {
-      if (p) setProfile(p);
-    }).catch(() => {});
+    const loadProfileData = async () => {
+      setLoading(true);
+      setProfileError(null);
+      try {
+        const [statusRes, profileRes] = await Promise.all([
+          studentService.getEnrollmentStatus(),
+          studentService.getStudentProfile(),
+        ]);
+
+        if (!isMounted) return;
+
+        if (!profileRes) {
+          setProfileError('Student academic record could not be retrieved from the backend.');
+        } else {
+          setProfile(profileRes);
+        }
+
+        if (statusRes) {
+          setEnrollmentStatus(statusRes);
+          if (statusRes.enrollmentCompleted && !user?.isFirstTimeSetupComplete) {
+            updateUser({ isFirstTimeSetupComplete: true });
+          }
+        }
+      } catch (err) {
+        if (isMounted) {
+          setProfileError(err?.message || 'Failed to load student profile from backend server.');
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadProfileData();
+    return () => {
+      isMounted = false;
+    };
   }, []);
+
+  const isFaceRegistered = enrollmentStatus?.faceEnrollmentCompleted || profile?.faceRegistered === true;
+  const isDeviceRegistered = enrollmentStatus?.deviceRegistrationCompleted || profile?.deviceRegistered === true;
+  const isEnrollmentCompleted =
+    enrollmentStatus?.enrollmentCompleted ||
+    profile?.enrollmentStatus === 'COMPLETED' ||
+    (isFaceRegistered && isDeviceRegistered);
 
   const handlePasswordInputChange = (e) => {
     const { name, value } = e.target;
@@ -59,10 +98,14 @@ export const StudentProfile = () => {
     setIsChangingPassword(true);
 
     try {
-      await studentService.changePassword(
+      const res = await studentService.changePassword(
         passwordData.currentPassword,
         passwordData.newPassword
       );
+      if (res && res.success === false) {
+        setPasswordError(res.message || 'Failed to change password on backend.');
+        return;
+      }
       addToast('success', 'Password Updated', 'Password updated successfully.');
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (err) {
@@ -82,6 +125,16 @@ export const StudentProfile = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Read-Only Academic Profile */}
         <Card className="lg:col-span-2" title="Read-Only Academic Enrollment Details">
+          {loading ? (
+            <div className="py-12 text-center text-xs text-slate-400">
+              Loading student academic profile...
+            </div>
+          ) : profileError ? (
+            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{profileError}</span>
+            </div>
+          ) : (
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -90,7 +143,7 @@ export const StudentProfile = () => {
                 </label>
                 <div className="flex items-center space-x-2 px-3 py-2.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 font-mono font-bold">
                   <Lock className="w-3.5 h-3.5" />
-                  <span>{profile?.rollNumber || '362'}</span>
+                  <span>{profile?.rollNumber || 'Not Available'}</span>
                 </div>
               </div>
 
@@ -99,7 +152,7 @@ export const StudentProfile = () => {
                   Account Role
                 </label>
                 <div className="flex items-center space-x-2 px-3 py-2.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 font-bold uppercase">
-                  <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#D4FF00]" />
                   <span>STUDENT</span>
                 </div>
               </div>
@@ -111,7 +164,7 @@ export const StudentProfile = () => {
               </label>
               <input
                 type="text"
-                value={profile?.name || user?.name || 'Student Name'}
+                value={profile?.name || user?.name || 'Not Available'}
                 disabled
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed font-semibold"
               />
@@ -123,7 +176,7 @@ export const StudentProfile = () => {
               </label>
               <input
                 type="email"
-                value={profile?.email || user?.email || 'student@university.edu'}
+                value={profile?.email || user?.email || 'Not Available'}
                 disabled
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed font-medium"
               />
@@ -136,7 +189,7 @@ export const StudentProfile = () => {
                 </label>
                 <input
                   type="text"
-                  value={profile?.department || 'EEE'}
+                  value={profile?.department || user?.department || 'Not Available'}
                   disabled
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed font-medium"
                 />
@@ -148,7 +201,7 @@ export const StudentProfile = () => {
                 </label>
                 <input
                   type="text"
-                  value={profile?.semester ? `Semester ${profile.semester}` : 'Semester 4'}
+                  value={profile?.semester ? `Semester ${profile.semester}` : 'Not Available'}
                   disabled
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed font-medium"
                 />
@@ -160,7 +213,7 @@ export const StudentProfile = () => {
                 </label>
                 <input
                   type="text"
-                  value={profile?.section ? `Section ${profile.section}` : 'Section C'}
+                  value={profile?.section ? `Section ${profile.section}` : 'Not Available'}
                   disabled
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed font-medium"
                 />
@@ -175,15 +228,15 @@ export const StudentProfile = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] text-slate-400 font-semibold block">Enrollment Status</span>
-                  <StatusBadge status={(enrollmentStatus?.enrollmentCompleted || user?.isFirstTimeSetupComplete) ? 'ACTIVE' : 'PENDING'} label={(enrollmentStatus?.enrollmentCompleted || user?.isFirstTimeSetupComplete) ? 'Completed' : 'Pending'} />
+                  <StatusBadge status={isEnrollmentCompleted ? 'ACTIVE' : 'PENDING'} label={isEnrollmentCompleted ? 'Completed' : 'Pending'} />
                 </div>
                 <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] text-slate-400 font-semibold block">Biometric Face Registration</span>
-                  <StatusBadge status={enrollmentStatus?.faceEnrollmentCompleted ? 'ACTIVE' : 'PENDING'} label={enrollmentStatus?.faceEnrollmentCompleted ? 'Registered' : 'Pending'} />
+                  <StatusBadge status={isFaceRegistered ? 'ACTIVE' : 'PENDING'} label={isFaceRegistered ? 'Registered' : 'Pending'} />
                 </div>
                 <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                   <span className="text-[10px] text-slate-400 font-semibold block">Bound Hardware Device</span>
-                  <StatusBadge status={enrollmentStatus?.deviceRegistrationCompleted ? 'ACTIVE' : 'PENDING'} label={enrollmentStatus?.deviceRegistrationCompleted ? 'Registered' : 'Not Registered'} />
+                  <StatusBadge status={isDeviceRegistered ? 'ACTIVE' : 'PENDING'} label={isDeviceRegistered ? 'Registered' : 'Not Registered'} />
                 </div>
               </div>
             </div>
@@ -192,6 +245,7 @@ export const StudentProfile = () => {
               Note: Academic details are locked for student security. To request corrections, please contact your Academic Administrator.
             </div>
           </div>
+          )}
         </Card>
 
         {/* Right Column: Password Change Form */}
@@ -214,7 +268,7 @@ export const StudentProfile = () => {
                 value={passwordData.currentPassword}
                 onChange={handlePasswordInputChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -228,7 +282,7 @@ export const StudentProfile = () => {
                 value={passwordData.newPassword}
                 onChange={handlePasswordInputChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -242,7 +296,7 @@ export const StudentProfile = () => {
                 value={passwordData.confirmPassword}
                 onChange={handlePasswordInputChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 

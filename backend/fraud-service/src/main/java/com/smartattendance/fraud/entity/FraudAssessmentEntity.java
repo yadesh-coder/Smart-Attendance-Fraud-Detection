@@ -41,6 +41,12 @@ public class FraudAssessmentEntity {
     @Column(name = "decision", nullable = false, length = 32)
     private String decision;
 
+    @Column(name = "ml_anomaly_score")
+    private Double mlAnomalyScore;
+
+    @Column(name = "ml_anomaly_label", length = 32)
+    private String mlAnomalyLabel;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -161,6 +167,22 @@ public class FraudAssessmentEntity {
 
     public void setDecision(String decision) {
         this.decision = decision;
+    }
+
+    public Double getMlAnomalyScore() {
+        return mlAnomalyScore;
+    }
+
+    public void setMlAnomalyScore(Double mlAnomalyScore) {
+        this.mlAnomalyScore = mlAnomalyScore;
+    }
+
+    public String getMlAnomalyLabel() {
+        return mlAnomalyLabel;
+    }
+
+    public void setMlAnomalyLabel(String mlAnomalyLabel) {
+        this.mlAnomalyLabel = mlAnomalyLabel;
     }
 
     public LocalDateTime getCreatedAt() {

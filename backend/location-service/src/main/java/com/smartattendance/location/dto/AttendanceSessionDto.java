@@ -10,6 +10,8 @@ public class AttendanceSessionDto {
     private Double latitude;
     private Double longitude;
     private Double allowedRadiusMeters;
+    private Double locationAccuracyMeters;
+    private String locationSource;
 
     public AttendanceSessionDto() {}
 
@@ -83,5 +85,21 @@ public class AttendanceSessionDto {
 
     public void setAllowedRadiusMeters(Double allowedRadiusMeters) {
         this.allowedRadiusMeters = allowedRadiusMeters;
+    }
+
+    public Double getLocationAccuracyMeters() {
+        return locationAccuracyMeters;
+    }
+
+    public void setLocationAccuracyMeters(Double locationAccuracyMeters) {
+        this.locationAccuracyMeters = locationAccuracyMeters;
+    }
+
+    public String getLocationSource() {
+        return locationSource;
+    }
+
+    public void setLocationSource(String locationSource) {
+        this.locationSource = locationSource;
     }
 }

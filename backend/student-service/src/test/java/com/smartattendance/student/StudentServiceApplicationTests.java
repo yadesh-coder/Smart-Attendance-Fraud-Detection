@@ -229,19 +229,27 @@ class StudentServiceApplicationTests {
     void test13_EnrollmentCannotBeCompletedPrematurelyWithoutRealAIAndDeviceVerification() throws Exception {
         studentRepository.save(new StudentEntity(3L, "STU1003", "Student User", "student@college.edu", "123", "CS", "BTech", "1", "A"));
 
-        // Attempting to post face step does NOT mark face verification as COMPLETED since AI model is pending integration
+        // Direct student client calls are blocked (403 Forbidden)
         mockMvc.perform(post("/api/student/enrollment/face")
                 .header("Authorization", studentToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.faceEnrollmentStatus", not("COMPLETED")))
-                .andExpect(jsonPath("$.enrollmentComplete", is(false)));
+                .andExpect(status().isForbidden());
 
-        // Attempting to post device step does NOT mark device verification as COMPLETED since real device signal component is pending integration
         mockMvc.perform(post("/api/student/enrollment/device")
                 .header("Authorization", studentToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.deviceEnrollmentStatus", not("COMPLETED")))
-                .andExpect(jsonPath("$.enrollmentComplete", is(false)));
+                .andExpect(status().isForbidden());
+
+        // Even internal calls without required template/hash are rejected with 400
+        mockMvc.perform(post("/api/student/internal/enrollment/face")
+                .header("X-Service-Auth", "test-internal-service-secret")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"studentEmail\":\"student@college.edu\"}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/student/internal/enrollment/device")
+                .header("X-Service-Auth", "test-internal-service-secret")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"studentEmail\":\"student@college.edu\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -280,42 +288,43 @@ class StudentServiceApplicationTests {
         sb.append("]");
         String valid512Template = sb.toString();
 
-        // Length > 5000 chars verifies persistence does not truncate at varchar(255)
         org.junit.jupiter.api.Assertions.assertTrue(valid512Template.length() > 5000);
 
-        String body = "{\"templateReference\":\"" + valid512Template + "\"}";
+        String body = "{\"studentEmail\":\"student@college.edu\",\"templateReference\":\"" + valid512Template + "\"}";
 
-        mockMvc.perform(post("/api/student/enrollment/face")
-                        .header("Authorization", studentToken)
+        // Authorized internal service call persists cleanly
+        mockMvc.perform(post("/api/student/internal/enrollment/face")
+                        .header("X-Service-Auth", "test-internal-service-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.faceEnrollmentStatus", is("COMPLETED")));
+                .andExpect(jsonPath("$.status", is("COMPLETED")));
 
-        mockMvc.perform(get("/api/student/enrollment/face/stored-template")
-                        .header("Authorization", studentToken))
+        mockMvc.perform(get("/api/student/internal/enrollment/face/stored-template")
+                        .header("X-Service-Auth", "test-internal-service-secret")
+                        .param("email", "student@college.edu"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enrolled", is(true)))
                 .andExpect(jsonPath("$.status", is("COMPLETED")))
                 .andExpect(jsonPath("$.templateReference", is(valid512Template)));
 
         // Duplicate/re-enrollment updates cleanly without error
-        mockMvc.perform(post("/api/student/enrollment/face")
-                        .header("Authorization", studentToken)
+        mockMvc.perform(post("/api/student/internal/enrollment/face")
+                        .header("X-Service-Auth", "test-internal-service-secret")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.faceEnrollmentStatus", is("COMPLETED")));
+                .andExpect(jsonPath("$.status", is("COMPLETED")));
     }
 
     @Test
     void test17_InvalidFaceTemplateDimensionRejectedWith400() throws Exception {
         studentRepository.save(new StudentEntity(3L, "STU1003", "Student User", "student@college.edu", "123", "CS", "BTech", "1", "A"));
 
-        mockMvc.perform(post("/api/student/enrollment/face")
-                        .header("Authorization", studentToken)
+        mockMvc.perform(post("/api/student/internal/enrollment/face")
+                        .header("X-Service-Auth", "test-internal-service-secret")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"templateReference\":\"[0.1,0.2,0.3]\"}"))
+                        .content("{\"studentEmail\":\"student@college.edu\",\"templateReference\":\"[0.1,0.2,0.3]\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("512")));
     }

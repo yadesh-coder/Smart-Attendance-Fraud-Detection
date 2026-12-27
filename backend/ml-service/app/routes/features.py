@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from pydantic import BaseModel
 
-from app.database import fetch_one
+from app.database import DatabaseUnavailableError, fetch_one
 
 from app.security import get_current_user, verify_student_access
 
@@ -58,17 +58,19 @@ def generate_features(
 
         return features
 
-    except ValueError as ve:
+    except DatabaseUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ML database is temporarily unavailable.")
+    except ValueError:
 
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid request parameters for feature generation.")
 
     except HTTPException as he:
 
         raise he
 
-    except Exception as e:
+    except Exception:
 
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Feature generation error: {str(e)}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Feature generation failed due to an internal error.")
 
 
 

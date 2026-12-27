@@ -11,6 +11,7 @@ public class AttendanceRecordResponse {
     private String decision;
     private String subjectCode;
     private String subjectName;
+    private String facultyName;
     private String studentName;
     private String studentRollNumber;
     private String department;
@@ -120,6 +121,14 @@ public class AttendanceRecordResponse {
 
     public void setSubjectName(String subjectName) {
         this.subjectName = subjectName;
+    }
+
+    public String getFacultyName() {
+        return facultyName;
+    }
+
+    public void setFacultyName(String facultyName) {
+        this.facultyName = facultyName;
     }
 
     public String getVerificationStatus() {

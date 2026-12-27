@@ -259,14 +259,14 @@ class AuthServiceApplicationTests {
 
     @Test
     void testUsernameLoginAndRbacRestrictions() throws Exception {
-        UserEntity adminUsername = new UserEntity("custom_admin", "Custom Admin", passwordEncoder.encode("StrongPass#1"), Role.ADMIN, AccountStatus.ACTIVE, false);
+        UserEntity adminUsername = new UserEntity("custom_admin@college.edu", "Custom Admin", passwordEncoder.encode("StrongPass#1"), Role.ADMIN, AccountStatus.ACTIVE, false);
         userRepository.save(adminUsername);
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"custom_admin\",\"password\":\"StrongPass#1\"}"))
+                        .content("{\"email\":\"  CUSTOM_ADMIN@COLLEGE.EDU  \",\"password\":\"StrongPass#1\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.email").value("custom_admin"))
+                .andExpect(jsonPath("$.email").value("custom_admin@college.edu"))
                 .andExpect(jsonPath("$.role").value("ADMIN"))
                 .andExpect(jsonPath("$.accessToken").exists());
 
@@ -276,7 +276,7 @@ class AuthServiceApplicationTests {
         mockMvc.perform(put("/api/auth/users/deactivate")
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"custom_admin\"}"))
+                        .content("{\"email\":\"custom_admin@college.edu\"}"))
                 .andExpect(status().isForbidden());
 
         // Student cannot create users
@@ -290,11 +290,11 @@ class AuthServiceApplicationTests {
         mockMvc.perform(put("/api/auth/users/profile")
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"custom_admin\",\"name\":\"Hacked\"}"))
+                        .content("{\"email\":\"custom_admin@college.edu\",\"name\":\"Hacked\"}"))
                 .andExpect(status().isForbidden());
 
         // User with mustChangePassword=true cannot access /api/auth/admin/users until password is changed
-        UserEntity pendingAdmin = new UserEntity("pending_admin", "Pending Admin", passwordEncoder.encode("InitPass#1"), Role.ADMIN, AccountStatus.ACTIVE, true);
+        UserEntity pendingAdmin = new UserEntity("pending_admin@college.edu", "Pending Admin", passwordEncoder.encode("InitPass#1"), Role.ADMIN, AccountStatus.ACTIVE, true);
         userRepository.save(pendingAdmin);
         String pendingAdminToken = tokenProvider.generateToken(pendingAdmin.getId(), pendingAdmin.getEmail(), pendingAdmin.getRole(), true);
 
@@ -309,5 +309,38 @@ class AuthServiceApplicationTests {
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + deletedToken))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void testStrictCollegeEmailDomainValidation() throws Exception {
+        String[] invalidEmails = {
+                "student@gmail.com",
+                "student@yahoo.com",
+                "faculty@test.local",
+                "student@college.edu.com",
+                "student@abc.college.edu",
+                "studentcollege.edu",
+                "@college.edu"
+        };
+
+        String adminToken = tokenProvider.generateToken(activeUser.getId(), activeUser.getEmail(), activeUser.getRole());
+
+        for (String badEmail : invalidEmails) {
+            // Login rejected
+            mockMvc.perform(post("/api/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new LoginRequest(badEmail, "secret123"))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Only college email addresses ending in @college.edu are allowed."));
+
+            // Direct API account creation rejected
+            String createJson = String.format("{\"email\":\"%s\",\"password\":\"Pass#1234\",\"name\":\"Bad\",\"role\":\"STUDENT\"}", badEmail);
+            mockMvc.perform(post("/api/auth/admin/users")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(createJson))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Only college email addresses ending in @college.edu are allowed."));
+        }
     }
 }

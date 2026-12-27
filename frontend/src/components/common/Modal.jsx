@@ -27,21 +27,28 @@ export const Modal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
       <div
-        className={`w-full ${widthMap[maxWidth]} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden`}
+        role="dialog"
+        aria-modal="true"
+        className={`w-full ${widthMap[maxWidth]} bg-[#14171A] border border-[#2A2E33] rounded-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+        <div className="flex items-center justify-between p-5 border-b border-[#232629]">
+          <div className="min-w-0">
+            <h3 className="font-display text-base font-semibold text-[#F5F5F5] truncate">{title}</h3>
+            {subtitle && <p className="text-xs text-[#858B92] mt-0.5">{subtitle}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg text-[#858B92] hover:text-[#F5F5F5] hover:bg-[#1E2226] transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
         <div className="p-5 max-h-[80vh] overflow-y-auto">{children}</div>

@@ -4,6 +4,12 @@ package com.smartattendance.device;
 
 import com.smartattendance.device.config.JwtTokenProvider;
 
+import com.smartattendance.device.repository.DeviceEnrollmentRepository;
+
+import com.smartattendance.device.repository.DeviceVerificationAttemptRepository;
+
+import com.smartattendance.device.service.AttendanceServiceClient;
+
 import com.smartattendance.device.service.StudentServiceClient;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -58,9 +64,27 @@ class DeviceServiceApplicationTests {
 
 
 
+    @Autowired
+
+    private DeviceEnrollmentRepository enrollmentRepository;
+
+
+
+    @Autowired
+
+    private DeviceVerificationAttemptRepository attemptRepository;
+
+
+
     @MockBean
 
     private StudentServiceClient studentServiceClient;
+
+
+
+    @MockBean
+
+    private AttendanceServiceClient attendanceServiceClient;
 
 
 
@@ -77,6 +101,10 @@ class DeviceServiceApplicationTests {
     @BeforeEach
 
     void setUp() {
+
+        attemptRepository.deleteAll();
+
+        enrollmentRepository.deleteAll();
 
         studentToken = "Bearer " + generateTestToken("101", "student.device1@college.edu", "STUDENT");
 
@@ -223,6 +251,18 @@ class DeviceServiceApplicationTests {
     @Test
 
     void test6_ReEnrollmentBySameStudentUpdatesSuccessfully() throws Exception {
+
+        String initialPayload = "{\"userAgent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\",\"platform\":\"Win32\",\"screenDimensions\":\"1920x1080x24\",\"timezone\":\"UTC\",\"deviceLabel\":\"Initial Laptop Label\"}";
+
+        mockMvc.perform(post("/api/student/device/enroll")
+
+                        .header("Authorization", studentToken)
+
+                        .contentType(MediaType.APPLICATION_JSON)
+
+                        .content(initialPayload))
+
+                .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/student/device/enroll")
 

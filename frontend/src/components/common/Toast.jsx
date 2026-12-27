@@ -8,7 +8,7 @@ export const ToastContainer = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col space-y-2.5 max-w-sm w-full pointer-events-none">
+    <div className="fixed bottom-20 lg:bottom-5 right-4 sm:right-5 z-50 flex flex-col gap-2.5 max-w-sm w-[calc(100%-2rem)] sm:w-full pointer-events-none">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onClose={() => removeToast(toast.id)} />
       ))}
@@ -18,28 +18,28 @@ export const ToastContainer = () => {
 
 const ToastItem = ({ toast, onClose }) => {
   const icons = {
-    success: <CheckCircle2 className="w-5 h-5 text-emerald-500" />,
-    error: <AlertOctagon className="w-5 h-5 text-rose-500" />,
-    warning: <AlertTriangle className="w-5 h-5 text-amber-500" />,
-    info: <Info className="w-5 h-5 text-sky-500" />,
+    success: <CheckCircle2 className="w-4 h-4 text-[#4ADE80]" />,
+    error: <AlertOctagon className="w-4 h-4 text-[#F87171]" />,
+    warning: <AlertTriangle className="w-4 h-4 text-[#F59E0B]" />,
+    info: <Info className="w-4 h-4 text-[#60A5FA]" />,
   };
 
   const borders = {
-    success: 'border-emerald-200 dark:border-emerald-900',
-    error: 'border-rose-200 dark:border-rose-900',
-    warning: 'border-amber-200 dark:border-amber-900',
-    info: 'border-sky-200 dark:border-sky-900',
+    success: 'border-[#4ADE80]/30',
+    error: 'border-[#F87171]/35',
+    warning: 'border-[#F59E0B]/35',
+    info: 'border-[#60A5FA]/30',
   };
 
   return (
-    <div className={`pointer-events-auto flex items-start p-3.5 bg-white dark:bg-slate-900 rounded-xl shadow-lg border ${borders[toast.type]} transition-all transform animate-in slide-in-from-bottom-2`}>
-      <div className="shrink-0 mr-3 mt-0.5">{icons[toast.type]}</div>
-      <div className="flex-1 mr-2">
-        <h5 className="text-xs font-semibold text-slate-900 dark:text-slate-100">{toast.title}</h5>
-        {toast.message && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{toast.message}</p>}
+    <div className={`pointer-events-auto flex items-start p-3.5 bg-[#1D2022] rounded-xl border ${borders[toast.type] || 'border-[#303236]'} shadow-xl transition-all sa-page-enter`}>
+      <div className="shrink-0 mr-2.5 mt-0.5">{icons[toast.type] || icons.info}</div>
+      <div className="flex-1 mr-2 min-w-0">
+        <h5 className="text-xs font-semibold text-[#F5F5F5]">{toast.title}</h5>
+        {toast.message && <p className="text-xs text-[#A1A1AA] mt-0.5 leading-snug">{toast.message}</p>}
       </div>
-      <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-        <X className="w-4 h-4" />
+      <button type="button" onClick={onClose} aria-label="Dismiss" className="p-1 text-[#858B92] hover:text-[#F5F5F5] cursor-pointer">
+        <X className="w-3.5 h-3.5" />
       </button>
     </div>
   );

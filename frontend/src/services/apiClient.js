@@ -1,3 +1,15 @@
+import {
+  CACHE_TTL,
+  clearQueryCache,
+  getCacheUserScope,
+  getCachedEntry,
+  getInFlight,
+  invalidateCachePrefixes,
+  isCacheableEndpoint,
+  setCachedEntry,
+  setInFlight,
+} from '../utils/queryCache';
+
 const getBaseUrl = () => {
   const env = import.meta.env;
   return (env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -702,23 +714,78 @@ function getMockResponse(endpoint, method, body) {
   };
 }
 
+const DEFAULT_GET_TIMEOUT_MS = 12000;
+const DEFAULT_MUTATION_TIMEOUT_MS = 15000;
+const LONG_OP_TIMEOUT_MS = 30000;
+
+function resolveTimeoutMs(endpoint, method, explicitTimeout) {
+  if (typeof explicitTimeout === 'number' && explicitTimeout > 0) return explicitTimeout;
+  const clean = String(endpoint || '').toLowerCase();
+  if (clean.includes('/face/') || clean.includes('/ml/')) return LONG_OP_TIMEOUT_MS;
+  return method === 'GET' ? DEFAULT_GET_TIMEOUT_MS : DEFAULT_MUTATION_TIMEOUT_MS;
+}
+
+function buildTimedSignal(externalSignal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    wasTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
+
 async function request(
   endpoint,
-  options = {}
+  options = {},
+  attempt = 0
 ) {
   const baseUrl = getBaseUrl();
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${cleanEndpoint}`;
 
-  const method = options.method || 'GET';
-  const isGitHubPages = typeof window !== 'undefined' && window.location.hostname.includes('github.io');
+  const method = (options.method || 'GET').toUpperCase();
+  // Demo mode is strictly opt-in via build-time flag and NEVER triggered by hostname or real API errors.
+  const isDemoMode = import.meta.env?.VITE_DEMO_MODE === 'true';
+  if (isDemoMode) {
+    console.warn(`[Demo Mode] Returning isolated mock response for ${method} ${cleanEndpoint}.`);
+    let parsedBody;
+    if (typeof options.body === 'string') {
+      try { parsedBody = JSON.parse(options.body); } catch {}
+    }
+    return getMockResponse(cleanEndpoint, method, parsedBody);
+  }
+  const timeoutMs = resolveTimeoutMs(cleanEndpoint, method, options.timeoutMs);
+  const { signal: combinedSignal, wasTimeout, cleanup } = buildTimedSignal(options.signal, timeoutMs);
+
+  const { timeoutMs: _t, signal: _s, ...fetchOptions } = options;
 
   try {
     const headers = {
-      ...(options.headers),
+      ...(fetchOptions.headers),
     };
 
-    if (!(options.body instanceof FormData)) {
+    if (!(fetchOptions.body instanceof FormData)) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -728,18 +795,18 @@ async function request(
     }
 
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
+      method,
       headers,
+      signal: combinedSignal,
     });
 
     if (!response.ok) {
-      if (isGitHubPages) {
-        console.warn(`[Demo Mode] Backend returned ${response.status} for ${cleanEndpoint}. Serving mock fallback.`);
-        let parsedBody;
-        if (typeof options.body === 'string') {
-          try { parsedBody = JSON.parse(options.body); } catch {}
-        }
-        return getMockResponse(cleanEndpoint, method, parsedBody);
+      // Retry at most once for idempotent GET on transient gateway errors.
+      if (method === 'GET' && attempt === 0 && [502, 503, 504].includes(response.status) && !options.signal?.aborted) {
+        cleanup();
+        await new Promise((r) => setTimeout(r, 350));
+        return request(endpoint, options, attempt + 1);
       }
 
       let errorMessage = `HTTP Error ${response.status}`;
@@ -780,21 +847,85 @@ async function request(
 
     return (await response.text());
   } catch (err) {
-    if (isGitHubPages) {
-      console.warn(`[Demo Mode] Network error/unreachable backend for ${cleanEndpoint}. Serving mock fallback.`);
-      let parsedBody;
-      if (typeof options.body === 'string') {
-        try { parsedBody = JSON.parse(options.body); } catch {}
-      }
-      return getMockResponse(cleanEndpoint, method, parsedBody);
+    if (wasTimeout()) {
+      throw new ApiError('Request timed out. The server took too long to respond.', 408, { isTimeout: true });
+    }
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    // Retry at most once for idempotent GET on transient network failure.
+    if (method === 'GET' && attempt === 0 && !options.signal?.aborted && !(err instanceof ApiError)) {
+      cleanup();
+      await new Promise((r) => setTimeout(r, 350));
+      return request(endpoint, options, attempt + 1);
     }
     throw err;
+  } finally {
+    cleanup();
   }
 }
 
 export const apiClient = {
-  get: (endpoint, headers) =>
-    request(endpoint, { method: 'GET', headers }),
+  CACHE_TTL,
+  invalidateCache: invalidateCachePrefixes,
+  clearCache: clearQueryCache,
+
+  get: (endpoint, headers, extraOptions) =>
+    request(endpoint, { method: 'GET', headers, ...(extraOptions || {}) }),
+
+  getCached: async (endpoint, options = {}) => {
+    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    const {
+      staleTimeMs = CACHE_TTL.DASHBOARD,
+      headers,
+      signal,
+      forceRefresh = false,
+      timeoutMs,
+    } = options;
+
+    if (!isCacheableEndpoint(cleanEndpoint)) {
+      return request(cleanEndpoint, { method: 'GET', headers, signal, timeoutMs });
+    }
+
+    const entry = !forceRefresh ? getCachedEntry(cleanEndpoint) : null;
+    if (entry) {
+      const age = Date.now() - entry.updatedAt;
+      if (age < entry.staleTimeMs) {
+        return entry.data;
+      }
+      // Stale-while-revalidate: return cached value immediately and refresh in background.
+      if (!getInFlight(cleanEndpoint)) {
+        const scopeAtStart = getCacheUserScope();
+        const bgPromise = request(cleanEndpoint, { method: 'GET', headers, timeoutMs })
+          .then((fresh) => {
+            if (getCacheUserScope() === scopeAtStart) {
+              setCachedEntry(cleanEndpoint, fresh, staleTimeMs);
+            }
+            return fresh;
+          })
+          .catch(() => {});
+        setInFlight(cleanEndpoint, bgPromise);
+      }
+      return entry.data;
+    }
+
+    const existing = getInFlight(cleanEndpoint);
+    if (existing && !signal) {
+      return existing;
+    }
+
+    const scopeAtStart = getCacheUserScope();
+    const promise = request(cleanEndpoint, { method: 'GET', headers, signal, timeoutMs }).then((data) => {
+      if (getCacheUserScope() === scopeAtStart) {
+        setCachedEntry(cleanEndpoint, data, staleTimeMs);
+      }
+      return data;
+    });
+    if (!signal) {
+      return setInFlight(cleanEndpoint, promise);
+    }
+    return promise;
+  },
 
   post: (endpoint, body, headers) =>
     request(endpoint, {

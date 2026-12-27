@@ -6,55 +6,48 @@ export const VerificationStepper = ({
   stepStatuses = {},
 }) => {
   const steps = [
-    { id: 'qr', label: '1. QR/Code', icon: QrCode },
-    { id: 'face', label: '2. Face', icon: Camera },
-    { id: 'location', label: '3. Location', icon: MapPin },
-    { id: 'device', label: '4. Device', icon: Smartphone },
-    { id: 'fraud', label: '5. Fraud Engine', icon: ShieldCheck },
-    { id: 'summary', label: '6. Result', icon: CheckCircle2 },
+    { id: 'qr', label: 'QR / Code', icon: QrCode },
+    { id: 'face', label: 'Face', icon: Camera },
+    { id: 'location', label: 'Location', icon: MapPin },
+    { id: 'device', label: 'Device', icon: Smartphone },
+    { id: 'fraud', label: 'Fraud Check', icon: ShieldCheck },
+    { id: 'summary', label: 'Result', icon: CheckCircle2 },
   ];
 
   const effectiveStep = currentStep === 'result' ? 'summary' : currentStep;
-  const getStepIndex = (stepId) => steps.findIndex((s) => s.id === stepId);
-  const currentIndex = getStepIndex(effectiveStep);
+  const currentIndex = steps.findIndex((s) => s.id === effectiveStep);
 
   return (
-    <div className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs">
-      <div className="grid grid-cols-6 gap-2 relative">
+    <div className="w-full bg-[#17191B] border border-[#303236] rounded-2xl p-4">
+      <div className="grid grid-cols-6 gap-2">
         {steps.map((step, idx) => {
           const Icon = step.icon;
           const isCurrent = step.id === effectiveStep;
           const isPassed = idx < currentIndex;
           const stepStatus = stepStatuses[step.id];
 
-          let badgeColor = 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700';
+          let badgeStyle = 'bg-[#111315] text-[#858B92] border-[#303236]';
           if (isCurrent) {
-            badgeColor = 'bg-blue-600 text-white border-blue-600 shadow-xs shadow-blue-500/30';
+            badgeStyle = 'bg-[#D4FF00] text-[#0B0D0E] border-[#D4FF00]';
           } else if (isPassed || stepStatus === 'VERIFIED' || stepStatus === 'SAFE') {
-            badgeColor = 'bg-emerald-500 text-white border-emerald-500';
+            badgeStyle = 'bg-[#4ADE80]/15 text-[#4ADE80] border-[#4ADE80]/40';
           } else if (stepStatus === 'FAILED' || stepStatus === 'REJECTED') {
-            badgeColor = 'bg-red-500 text-white border-red-500';
+            badgeStyle = 'bg-[#F87171]/15 text-[#F87171] border-[#F87171]/40';
           } else if (stepStatus === 'SUSPICIOUS') {
-            badgeColor = 'bg-amber-500 text-white border-amber-500';
+            badgeStyle = 'bg-[#F59E0B]/15 text-[#F59E0B] border-[#F59E0B]/40';
           }
 
           return (
-            <div key={step.id} className="flex flex-col items-center text-center space-y-2">
-              <div
-                className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all ${badgeColor}`}
-              >
+            <div key={step.id} className="flex flex-col items-center text-center gap-1.5">
+              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors ${badgeStyle}`}>
                 <Icon className="w-4 h-4" />
               </div>
               <span
-                className={`text-[10px] font-semibold leading-tight hidden sm:block ${
-                  isCurrent
-                    ? 'text-blue-600 dark:text-blue-400 font-bold'
-                    : isPassed
-                    ? 'text-slate-800 dark:text-slate-200'
-                    : 'text-slate-400'
+                className={`text-[10px] font-medium leading-tight hidden sm:block ${
+                  isCurrent ? 'text-[#D4FF00] font-semibold' : isPassed ? 'text-[#F5F5F5]' : 'text-[#858B92]'
                 }`}
               >
-                {step.label}
+                {idx + 1}. {step.label}
               </span>
             </div>
           );

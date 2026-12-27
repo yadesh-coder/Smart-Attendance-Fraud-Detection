@@ -13,7 +13,7 @@ export function DataTable({
 }) {
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 flex justify-center">
+      <div className="bg-[#17191B] border border-[#303236] rounded-2xl p-10 flex justify-center">
         <LoadingSpinner label="Loading data..." size="md" />
       </div>
     );
@@ -24,28 +24,28 @@ export function DataTable({
   }
 
   return (
-    <div className="w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
-      <table className="w-full text-left border-collapse text-xs">
+    <div className="w-full overflow-x-auto rounded-xl border border-[#272A2E] bg-[#17191B]">
+      <table className="w-full text-left border-collapse text-[13px]">
         <thead>
-          <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
+          <tr className="bg-[#111315] border-b border-[#272A2E] text-[#858B92] font-medium text-[11px] uppercase tracking-wider">
             {columns.map((col, idx) => (
-              <th key={idx} className={`py-3 px-4 ${col.className || ''}`}>
+              <th key={idx} className={`py-3 px-3 whitespace-nowrap ${col.className || ''}`}>
                 {col.header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+        <tbody className="divide-y divide-[#232629]">
           {data.map((item) => (
             <tr
               key={keyExtractor(item)}
               onClick={() => onRowClick && onRowClick(item)}
-              className={`transition-colors ${
-                onRowClick ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40' : ''
+              className={`transition-colors hover:bg-[#1D2022] ${
+                onRowClick ? 'cursor-pointer' : ''
               }`}
             >
               {columns.map((col, idx) => (
-                <td key={idx} className={`py-3 px-4 text-slate-700 dark:text-slate-300 ${col.className || ''}`}>
+                <td key={idx} className={`py-3 px-3 text-[#E4E4E7] ${col.className || ''}`}>
                   {col.cell ? col.cell(item) : col.accessorKey ? String(item[col.accessorKey] ?? '') : ''}
                 </td>
               ))}

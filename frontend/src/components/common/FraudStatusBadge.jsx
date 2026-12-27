@@ -2,40 +2,55 @@ import React from 'react';
 import { ShieldCheck, ShieldAlert, AlertTriangle, XCircle, Clock } from 'lucide-react';
 
 export const FraudStatusBadge = ({ status = 'PENDING', size = 'sm' }) => {
-  const normalized = (status || 'PENDING').toUpperCase();
+  const normalized = String(status ?? 'PENDING').trim().toUpperCase();
 
   const getBadgeConfig = () => {
     switch (normalized) {
       case 'SAFE':
+      case 'PRESENT':
         return {
-          label: 'Safe',
+          label: normalized === 'SAFE' ? 'Safe' : 'Present',
           icon: ShieldCheck,
-          className: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+          className: 'bg-[#4ADE80]/12 text-[#4ADE80] border-[#4ADE80]/30',
         };
       case 'SUSPICIOUS':
         return {
           label: 'Suspicious',
           icon: ShieldAlert,
-          className: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+          className: 'bg-[#F59E0B]/12 text-[#F59E0B] border-[#F59E0B]/30',
         };
       case 'HIGH_RISK':
         return {
           label: 'High Risk',
           icon: AlertTriangle,
-          className: 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+          className: 'bg-[#F87171]/15 text-[#F87171] border-[#F87171]/40',
         };
+      case 'REJECTED':
       case 'FAILED':
         return {
-          label: 'Failed',
+          label: normalized === 'REJECTED' ? 'Rejected' : 'Failed',
           icon: XCircle,
-          className: 'bg-red-50 dark:bg-red-950/60 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800',
+          className: 'bg-[#F87171]/15 text-[#F87171] border-[#F87171]/40',
+        };
+      case 'ABSENT':
+        return {
+          label: 'Absent',
+          icon: XCircle,
+          className: 'bg-[#F87171]/10 text-[#F87171]/90 border-[#F87171]/25',
         };
       case 'PENDING':
-      default:
+      case 'PENDING_REVIEW':
+      case '':
         return {
           label: 'Pending Review',
           icon: Clock,
-          className: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+          className: 'bg-[#1D2022] text-[#A1A1AA] border-[#303236]',
+        };
+      default:
+        return {
+          label: normalized.replace(/_/g, ' '),
+          icon: Clock,
+          className: 'bg-[#1D2022] text-[#A1A1AA] border-[#303236]',
         };
     }
   };
@@ -46,7 +61,7 @@ export const FraudStatusBadge = ({ status = 'PENDING', size = 'sm' }) => {
 
   return (
     <span
-      className={`inline-flex items-center space-x-1 font-bold rounded-md border tracking-tight ${sizeClasses} ${config.className}`}
+      className={`inline-flex items-center gap-1 font-semibold rounded-md border tracking-tight whitespace-nowrap ${sizeClasses} ${config.className}`}
       aria-label={`Fraud status: ${config.label}`}
     >
       <Icon className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} aria-hidden="true" />

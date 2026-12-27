@@ -7,33 +7,33 @@ export const FormInput = React.forwardRef(
     return (
       <div className="w-full space-y-1.5">
         {label && (
-          <label htmlFor={inputId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <label htmlFor={inputId} className="block text-xs font-medium text-[#A1A1AA]">
             {label}
           </label>
         )}
-        <div className="relative rounded-lg shadow-2xs">
+        <div className="relative">
           {leftIcon && (
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#858B92]">
               {leftIcon}
             </div>
           )}
           <input
             id={inputId}
             ref={ref}
-            className={`w-full text-sm rounded-lg border bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 transition-all duration-150 ${
-              leftIcon ? 'pl-9' : 'pl-3.5'
+            className={`w-full text-sm rounded-[10px] border bg-[#111315] text-[#F5F5F5] placeholder-[#6B7077] focus:outline-none focus:ring-2 transition-all duration-150 min-h-[44px] ${
+              leftIcon ? 'pl-10' : 'pl-3.5'
             } pr-3.5 py-2.5 ${
               error
-                ? 'border-rose-400 dark:border-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
-                : 'border-slate-300 dark:border-slate-700 focus:ring-blue-500/20 focus:border-blue-600'
+                ? 'border-[#F87171]/60 focus:ring-[#F87171]/20 focus:border-[#F87171]'
+                : 'border-[#303236] hover:border-[#42464B] focus:ring-[#D4FF00]/20 focus:border-[#D4FF00]'
             } ${className}`}
             {...props}
           />
         </div>
         {error ? (
-          <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{error}</p>
+          <p className="text-xs text-[#F87171] font-medium">{error}</p>
         ) : helperText ? (
-          <p className="text-xs text-slate-500 dark:text-slate-400">{helperText}</p>
+          <p className="text-xs text-[#858B92]">{helperText}</p>
         ) : null}
       </div>
     );

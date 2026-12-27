@@ -51,8 +51,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             boolean isTestProfile = environment != null && environment.acceptsProfiles(Profiles.of("test"));
             if (jdbcTemplate != null && !isTestProfile) {
                 try {
+                    String authSchema = (environment != null ? environment.getProperty("db.schema.prefix", "") : "").replaceAll("[^a-zA-Z0-9_]", "") + "attendance_auth_db";
                     List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                            "SELECT account_status, must_change_password FROM attendance_auth_db.users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+                            "SELECT account_status, must_change_password FROM " + authSchema + ".users WHERE LOWER(email) = LOWER(?) LIMIT 1",
                             username
                     );
                     if (rows.isEmpty() || !"ACTIVE".equalsIgnoreCase(String.valueOf(rows.get(0).get("account_status")))) {

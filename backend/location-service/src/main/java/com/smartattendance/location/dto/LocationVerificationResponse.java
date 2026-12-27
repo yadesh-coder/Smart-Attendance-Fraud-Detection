@@ -5,6 +5,12 @@ public class LocationVerificationResponse {
     private boolean verified;
     private String message;
     private Double distanceMeters;
+    private Double allowedRadiusMeters;
+    private Double accuracyMeters;
+    private Double referenceAccuracyMeters;
+    private String locationQuality;
+    private boolean retryable;
+    private String errorCode;
 
     public LocationVerificationResponse() {}
 
@@ -51,5 +57,53 @@ public class LocationVerificationResponse {
 
     public void setDistanceMeters(Double distanceMeters) {
         this.distanceMeters = distanceMeters;
+    }
+
+    public Double getAllowedRadiusMeters() {
+        return allowedRadiusMeters;
+    }
+
+    public void setAllowedRadiusMeters(Double allowedRadiusMeters) {
+        this.allowedRadiusMeters = allowedRadiusMeters;
+    }
+
+    public Double getAccuracyMeters() {
+        return accuracyMeters;
+    }
+
+    public void setAccuracyMeters(Double accuracyMeters) {
+        this.accuracyMeters = accuracyMeters;
+    }
+
+    public Double getReferenceAccuracyMeters() {
+        return referenceAccuracyMeters;
+    }
+
+    public void setReferenceAccuracyMeters(Double referenceAccuracyMeters) {
+        this.referenceAccuracyMeters = referenceAccuracyMeters;
+    }
+
+    public String getLocationQuality() {
+        return locationQuality;
+    }
+
+    public void setLocationQuality(String locationQuality) {
+        this.locationQuality = locationQuality;
+    }
+
+    public boolean isRetryable() {
+        return retryable;
+    }
+
+    public void setRetryable(boolean retryable) {
+        this.retryable = retryable;
+    }
+
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
     }
 }

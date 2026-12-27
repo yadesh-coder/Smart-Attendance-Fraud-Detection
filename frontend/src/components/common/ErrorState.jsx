@@ -1,23 +1,33 @@
 import React from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button } from './Button';
 
 export const ErrorState = ({
   title = 'Unable to load data',
-  message = 'Service unavailable or a temporary system issue occurred. Please try again.',
+  message = 'A connection or server error prevented this section from loading.',
   onRetry,
+  className = '',
 }) => {
   return (
-    <div className="flex flex-col items-center justify-center p-8 text-center rounded-xl border border-rose-200 dark:border-rose-950/60 bg-rose-50/30 dark:bg-rose-950/20">
-      <div className="p-3 bg-rose-100 dark:bg-rose-950/50 rounded-full text-rose-600 dark:text-rose-400 mb-3">
-        <AlertTriangle className="w-8 h-8" />
+    <div
+      className={`flex flex-col items-center justify-center p-8 text-center bg-[#17191B] border border-[#F87171]/30 rounded-2xl ${className}`}
+    >
+      <div className="p-3 rounded-xl bg-[#F87171]/12 text-[#F87171] mb-3">
+        <AlertCircle className="w-6 h-6" />
       </div>
-      <h4 className="text-base font-semibold text-slate-800 dark:text-slate-200">{title}</h4>
-      <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mt-1 mb-4">{message}</p>
+      <h4 className="font-display text-sm font-semibold text-[#F5F5F5]">{title}</h4>
+      <p className="text-xs text-[#A1A1AA] mt-1 max-w-md">{message}</p>
       {onRetry && (
-        <Button variant="outline" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={onRetry}>
-          Try Again
-        </Button>
+        <div className="mt-4">
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<RefreshCw className="w-3.5 h-3.5" />}
+            onClick={onRetry}
+          >
+            Try Again
+          </Button>
+        </div>
       )}
     </div>
   );

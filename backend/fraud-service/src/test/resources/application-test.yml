@@ -20,3 +20,7 @@ eureka:
 
 jwt:
   secret: smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum
+
+internal:
+  service:
+    secret: test-internal-service-secret

@@ -112,7 +112,7 @@ export const AdminProfile = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Profile Card */}
         <Card className="md:col-span-1 text-center py-6">
-          <div className="w-20 h-20 rounded-full bg-blue-600 text-white font-bold text-2xl flex items-center justify-center mx-auto mb-3 ring-4 ring-blue-100 dark:ring-blue-950 shadow-md">
+          <div className="w-20 h-20 rounded-full bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/30 font-display font-bold text-2xl flex items-center justify-center mx-auto mb-3">
             {profileData.name.charAt(0) || 'A'}
           </div>
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{profileData.name}</h3>
@@ -150,13 +150,13 @@ export const AdminProfile = () => {
 
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
               <div className="flex items-center space-x-2.5">
-                <Shield className="w-4 h-4 text-blue-600" />
+                <Shield className="w-4 h-4 text-[#D4FF00]" />
                 <div>
                   <p className="font-semibold text-slate-800 dark:text-slate-200">System Role</p>
                   <p className="text-slate-500 text-[11px]">Role modification is restricted</p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-bold text-[10px] uppercase">
+              <span className="px-2.5 py-1 rounded bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/25 font-bold text-[10px] uppercase">
                 {user?.role || 'ADMIN'}
               </span>
             </div>

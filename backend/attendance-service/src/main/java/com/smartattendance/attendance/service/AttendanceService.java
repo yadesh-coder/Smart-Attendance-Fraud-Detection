@@ -10,11 +10,25 @@ import com.smartattendance.attendance.exception.AttendanceException;
 
 import com.smartattendance.attendance.repository.*;
 
+import org.springframework.beans.factory.annotation.Autowired;
+
+import org.springframework.dao.DataIntegrityViolationException;
+
 import org.springframework.http.HttpStatus;
 
 import org.springframework.stereotype.Service;
 
+import org.springframework.transaction.PlatformTransactionManager;
+
+import org.springframework.transaction.TransactionDefinition;
+
 import org.springframework.transaction.annotation.Transactional;
+
+import org.springframework.transaction.support.TransactionSynchronization;
+
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import org.springframework.transaction.support.TransactionTemplate;
 
 
 
@@ -58,7 +72,37 @@ public class AttendanceService {
 
     private final FraudServiceClient fraudServiceClient;
 
+    private final MlFeatureClient mlFeatureClient;
+    private final AbsentMarkingService absentMarkingService;
+    private TransactionTemplate writeTx;
+    private TransactionTemplate readTx;
+
     private final SecureRandom secureRandom = new SecureRandom();
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            this.writeTx = new TransactionTemplate(transactionManager);
+            this.writeTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.readTx = new TransactionTemplate(transactionManager);
+            this.readTx.setReadOnly(true);
+            this.readTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS);
+        }
+    }
+
+    private <T> T inWriteTx(java.util.function.Supplier<T> action) {
+        if (writeTx == null) {
+            return action.get();
+        }
+        return writeTx.execute(status -> action.get());
+    }
+
+    private <T> T inReadTx(java.util.function.Supplier<T> action) {
+        if (readTx == null) {
+            return action.get();
+        }
+        return readTx.execute(status -> action.get());
+    }
 
 
 
@@ -74,6 +118,50 @@ public class AttendanceService {
 
                               FraudServiceClient fraudServiceClient) {
 
+        this(sessionRepository, verificationAttemptRepository, recordRepository,
+
+                facultyServiceClient, studentServiceClient, fraudServiceClient, null, null);
+
+    }
+
+    public AttendanceService(AttendanceSessionRepository sessionRepository,
+
+                              AttendanceVerificationAttemptRepository verificationAttemptRepository,
+
+                              AttendanceRecordRepository recordRepository,
+
+                              FacultyServiceClient facultyServiceClient,
+
+                              StudentServiceClient studentServiceClient,
+
+                              FraudServiceClient fraudServiceClient,
+
+                              MlFeatureClient mlFeatureClient) {
+
+        this(sessionRepository, verificationAttemptRepository, recordRepository,
+
+                facultyServiceClient, studentServiceClient, fraudServiceClient, mlFeatureClient, null);
+
+    }
+
+    @Autowired
+
+    public AttendanceService(AttendanceSessionRepository sessionRepository,
+
+                              AttendanceVerificationAttemptRepository verificationAttemptRepository,
+
+                              AttendanceRecordRepository recordRepository,
+
+                              FacultyServiceClient facultyServiceClient,
+
+                              StudentServiceClient studentServiceClient,
+
+                              FraudServiceClient fraudServiceClient,
+
+                              MlFeatureClient mlFeatureClient,
+
+                              AbsentMarkingService absentMarkingService) {
+
         this.sessionRepository = sessionRepository;
 
         this.verificationAttemptRepository = verificationAttemptRepository;
@@ -85,6 +173,10 @@ public class AttendanceService {
         this.studentServiceClient = studentServiceClient;
 
         this.fraudServiceClient = fraudServiceClient;
+
+        this.mlFeatureClient = mlFeatureClient;
+
+        this.absentMarkingService = absentMarkingService;
 
     }
 
@@ -102,39 +194,117 @@ public class AttendanceService {
 
         // ONE Authoritative Server Timestamp & End Calculation
 
-        ZonedDateTime nowServer = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
+        ZoneId istZone = ZoneId.of("Asia/Kolkata");
 
-        int duration = (request.getDurationMinutes() != null && request.getDurationMinutes() > 0) ? request.getDurationMinutes() : 60;
+        ZonedDateTime nowServer = ZonedDateTime.now(istZone);
 
-        ZonedDateTime endServer = nowServer.plusMinutes(duration);
+        String sessionDate;
+
+        String startTime;
+
+        String endTime;
+
+        ZonedDateTime endServer;
 
 
 
-        String sessionDate = request.getSessionDate();
+        if (request.getDurationMinutes() != null) {
 
-        if (sessionDate == null || sessionDate.isBlank()) {
+            int dur = request.getDurationMinutes();
+
+            if (dur <= 0 || dur > 480) {
+
+                throw new AttendanceException("Session duration must be between 1 and 480 minutes.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            // Always derive sessionDate, startTime, endTime from the authoritative IST server clock
+            // so a client UTC date (e.g. between 00:00 and 05:30 IST) cannot shift sessionDate back a day.
+            endServer = nowServer.plusMinutes(dur);
 
             sessionDate = nowServer.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"));
 
-        }
-
-
-
-        String startTime = request.getStartTime();
-
-        if (startTime == null || startTime.isBlank()) {
-
             startTime = nowServer.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
 
-        }
-
-
-
-        String endTime = request.getEndTime();
-
-        if (endTime == null || endTime.isBlank() || request.getDurationMinutes() != null) {
-
             endTime = endServer.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+
+        } else {
+
+            String rawDate = request.getSessionDate();
+
+            String rawStart = request.getStartTime();
+
+            String rawEnd = request.getEndTime();
+
+            if (rawStart == null || rawStart.isBlank()) {
+
+                throw new AttendanceException("Start time is required when durationMinutes is not specified.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            if (rawEnd == null || rawEnd.isBlank()) {
+
+                throw new AttendanceException("End time is required when durationMinutes is not specified.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            java.time.LocalDate parsedDate;
+
+            if (rawDate != null && !rawDate.isBlank()) {
+
+                try {
+
+                    parsedDate = java.time.LocalDate.parse(rawDate.trim());
+
+                } catch (Exception ex) {
+
+                    throw new AttendanceException("Invalid sessionDate format. Expected yyyy-MM-dd.", HttpStatus.BAD_REQUEST);
+
+                }
+
+            } else {
+
+                parsedDate = nowServer.toLocalDate();
+
+            }
+
+            java.time.LocalTime parsedStart;
+
+            java.time.LocalTime parsedEnd;
+
+            try {
+
+                parsedStart = java.time.LocalTime.parse(rawStart.trim());
+
+                parsedEnd = java.time.LocalTime.parse(rawEnd.trim());
+
+            } catch (Exception ex) {
+
+                throw new AttendanceException("Invalid startTime or endTime format. Expected HH:mm.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            if (!parsedEnd.isAfter(parsedStart)) {
+
+                throw new AttendanceException("Session endTime must be strictly after startTime.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            long spanMinutes = java.time.Duration.between(parsedStart, parsedEnd).toMinutes();
+
+            if (spanMinutes <= 0 || spanMinutes > 480) {
+
+                throw new AttendanceException("Session duration must be between 1 and 480 minutes.", HttpStatus.BAD_REQUEST);
+
+            }
+
+            endServer = ZonedDateTime.of(parsedDate, parsedEnd, istZone);
+
+            sessionDate = parsedDate.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"));
+
+            startTime = parsedStart.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+
+            endTime = parsedEnd.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
 
         }
 
@@ -238,7 +408,13 @@ public class AttendanceService {
 
         Double lon = request.getLongitude();
 
-        Double radius = request.getAllowedRadiusMeters() != null ? request.getAllowedRadiusMeters() : 100.0;
+        Double radius = request.getAllowedRadiusMeters();
+
+        if (radius == null) {
+
+            radius = resolveDefaultGeofenceRadiusMeters();
+
+        }
 
 
 
@@ -260,32 +436,24 @@ public class AttendanceService {
 
 
 
-        if (request.getLocationAccuracyMeters() != null) {
+        String locationSource = "MANUAL_MAP".equalsIgnoreCase(request.getLocationSource())
+                ? "MANUAL_MAP"
+                : "BROWSER_GPS";
 
-            Double acc = request.getLocationAccuracyMeters();
-
-            if (Double.isNaN(acc) || Double.isInfinite(acc) || acc < 0.0 || acc > 200.0) {
-
-                throw new AttendanceException("Faculty GPS accuracy is too low (must be <= 200m) to establish session reference location.", HttpStatus.BAD_REQUEST);
-
+        if ("BROWSER_GPS".equals(locationSource)) {
+            if (request.getLocationAccuracyMeters() != null) {
+                Double acc = request.getLocationAccuracyMeters();
+                if (Double.isNaN(acc) || Double.isInfinite(acc) || acc < 0.0 || acc > 200.0) {
+                    throw new AttendanceException("Faculty GPS accuracy is too low (must be <= 200m) to establish session reference location. Retry outdoors or select the classroom on the map.", HttpStatus.BAD_REQUEST);
+                }
             }
-
-        }
-
-
-
-        if (request.getLocationTimestamp() != null) {
-
-            long currentMs = System.currentTimeMillis();
-
-            long ageMs = currentMs - request.getLocationTimestamp();
-
-            if (request.getLocationTimestamp() < 0 || ageMs > 300000 || ageMs < -60000) {
-
-                throw new AttendanceException("Faculty GPS reading is stale (> 5 minutes old). Please refresh your location.", HttpStatus.BAD_REQUEST);
-
+            if (request.getLocationTimestamp() != null) {
+                long currentMs = System.currentTimeMillis();
+                long ageMs = currentMs - request.getLocationTimestamp();
+                if (request.getLocationTimestamp() < 0 || ageMs > 300000 || ageMs < -60000) {
+                    throw new AttendanceException("Faculty GPS reading is stale (> 5 minutes old). Please refresh your location.", HttpStatus.BAD_REQUEST);
+                }
             }
-
         }
 
 
@@ -340,11 +508,12 @@ public class AttendanceService {
 
         session.setAllowedRadiusMeters(radius);
 
-        session.setLocationAccuracyMeters(request.getLocationAccuracyMeters() != null ? request.getLocationAccuracyMeters() : 10.0);
+        // Never fabricate GPS accuracy: MANUAL_MAP has null accuracy, BROWSER_GPS stores actual reported accuracy
+        session.setLocationAccuracyMeters("MANUAL_MAP".equals(locationSource) ? null : request.getLocationAccuracyMeters());
 
         session.setLocationTimestamp(request.getLocationTimestamp() != null ? request.getLocationTimestamp() : System.currentTimeMillis());
 
-        session.setLocationSource("BROWSER_GPS");
+        session.setLocationSource(locationSource);
 
 
 
@@ -368,24 +537,74 @@ public class AttendanceService {
 
     public List<AttendanceSessionResponse> getFacultySessions(Long facultyUserId, String bearerToken) {
 
-        List<Map<String, Object>> allStudents = Collections.emptyList();
+        Optional<List<Map<String, Object>>> studentRosterOpt = Optional.empty();
 
         if (bearerToken != null && !bearerToken.isBlank()) {
 
             try {
 
-                List<Map<String, Object>> fetched = studentServiceClient.getAllStudents(bearerToken);
+                Optional<List<Map<String, Object>>> fetched = studentServiceClient.fetchAllStudents(bearerToken);
 
-                if (fetched != null) allStudents = fetched;
+                studentRosterOpt = fetched != null ? fetched : Optional.empty();
 
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+
+                studentRosterOpt = Optional.empty();
+
+            }
 
         }
 
-        final List<Map<String, Object>> studentRoster = allStudents;
+        final Optional<List<Map<String, Object>>> rosterSnapshot = studentRosterOpt;
         final Map<String, Map<String, Object>> subjectDetailsCache = new HashMap<>();
 
-        return sessionRepository.findByFacultyUserId(facultyUserId).stream()
+        List<AttendanceSessionEntity> sessions = sessionRepository.findByFacultyUserId(facultyUserId);
+        if (sessions == null || sessions.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        // Batch-load attendance records for all faculty sessions in ONE SQL query (avoids N+1 countPresentStudents)
+        Set<String> allSessionKeys = new HashSet<>();
+        Map<String, String> keyToCanonical = new HashMap<>();
+        for (AttendanceSessionEntity s : sessions) {
+            if (s.getSessionId() != null) {
+                allSessionKeys.add(s.getSessionId());
+                keyToCanonical.put(s.getSessionId(), s.getSessionId());
+            }
+            if (s.getId() != null) {
+                String numKey = String.valueOf(s.getId());
+                allSessionKeys.add(numKey);
+                keyToCanonical.putIfAbsent(numKey, s.getSessionId());
+            }
+        }
+        Map<String, Map<Long, AttendanceRecordEntity>> recordsBySession = new HashMap<>();
+        if (!allSessionKeys.isEmpty()) {
+            for (AttendanceRecordEntity r : recordRepository.findBySessionIdIn(allSessionKeys)) {
+                if (r.getStudentUserId() == null) continue;
+                String canonical = keyToCanonical.getOrDefault(r.getSessionId(), r.getSessionId());
+                recordsBySession
+                        .computeIfAbsent(canonical, k -> new LinkedHashMap<>())
+                        .merge(r.getStudentUserId(), r, this::pickPreferredRecord);
+            }
+        }
+
+        // Sort newest sessions first by date, startTime, and id
+        List<AttendanceSessionEntity> sortedSessions = new ArrayList<>(sessions);
+        sortedSessions.sort((a, b) -> {
+            String da = a.getSessionDate() != null ? a.getSessionDate() : "";
+            String db = b.getSessionDate() != null ? b.getSessionDate() : "";
+            int cDate = db.compareTo(da);
+            if (cDate != 0) return cDate;
+            String ta = a.getStartTime() != null ? a.getStartTime() : "";
+            String tb = b.getStartTime() != null ? b.getStartTime() : "";
+            int cTime = tb.compareTo(ta);
+            if (cTime != 0) return cTime;
+            long ia = a.getId() != null ? a.getId() : 0L;
+            long ib = b.getId() != null ? b.getId() : 0L;
+            return Long.compare(ib, ia);
+        });
+
+        return sortedSessions.stream()
 
                 .map(s -> {
 
@@ -395,13 +614,32 @@ public class AttendanceService {
 
                     AttendanceSessionResponse res = mapToResponse(s, s.getPlaintextQrToken(), resolvedCode, resolvedName, true);
 
-                    int presentCount = countPresentStudents(s);
+                    int presentCount = (int) recordsBySession
+                            .getOrDefault(s.getSessionId(), Collections.emptyMap())
+                            .values().stream()
+                            .filter(r -> "PRESENT".equalsIgnoreCase(r.getAttendanceStatus()))
+                            .map(AttendanceRecordEntity::getStudentUserId)
+                            .filter(Objects::nonNull)
+                            .distinct()
+                            .count();
 
-                    int eligible = computeEligibleCount(s, studentRoster, bearerToken, presentCount);
+                    Optional<Integer> eligibleOpt = computeEligibleCount(s, subjectDetails, rosterSnapshot);
 
                     res.setAttendedCount(presentCount);
 
-                    res.setTotalStudents(eligible);
+                    if (eligibleOpt.isPresent()) {
+
+                        res.setTotalStudents(eligibleOpt.get());
+
+                        res.setEligibleCountAvailable(true);
+
+                    } else {
+
+                        res.setTotalStudents(null);
+
+                        res.setEligibleCountAvailable(false);
+
+                    }
 
                     return res;
 
@@ -495,25 +733,41 @@ public class AttendanceService {
 
         int presentCount = countPresentStudents(session);
 
-        List<Map<String, Object>> allStudents = Collections.emptyList();
+        Optional<List<Map<String, Object>>> allStudentsOpt = Optional.empty();
 
         if (bearerToken != null && !bearerToken.isBlank()) {
 
             try {
 
-                List<Map<String, Object>> fetched = studentServiceClient.getAllStudents(bearerToken);
+                Optional<List<Map<String, Object>>> fetched = studentServiceClient.fetchAllStudents(bearerToken);
 
-                if (fetched != null) allStudents = fetched;
+                allStudentsOpt = fetched != null ? fetched : Optional.empty();
 
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+
+                allStudentsOpt = Optional.empty();
+
+            }
 
         }
 
-        int eligible = computeEligibleCount(session, allStudents, bearerToken, presentCount);
+        Optional<Integer> eligibleOpt = computeEligibleCount(session, subjectDetails, allStudentsOpt);
 
         res.setAttendedCount(presentCount);
 
-        res.setTotalStudents(eligible);
+        if (eligibleOpt.isPresent()) {
+
+            res.setTotalStudents(eligibleOpt.get());
+
+            res.setEligibleCountAvailable(true);
+
+        } else {
+
+            res.setTotalStudents(null);
+
+            res.setEligibleCountAvailable(false);
+
+        }
 
         return res;
 
@@ -549,27 +803,71 @@ public class AttendanceService {
 
         List<AttendanceRecordEntity> records = findMergedRecordsForSession(session);
 
+        // Batch-fetch student roster ONCE to avoid sequential per-record HTTP calls
+        Map<Long, Map<String, Object>> studentsByUserId = new HashMap<>();
+        try {
+            List<Map<String, Object>> allStudents = studentServiceClient.getAllStudents(bearerToken);
+            if (allStudents != null) {
+                for (Map<String, Object> st : allStudents) {
+                    Object uidObj = st.get("userId");
+                    Object idObj = st.get("id");
+                    if (uidObj != null) {
+                        try {
+                            studentsByUserId.put(Long.parseLong(String.valueOf(uidObj)), st);
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    if (idObj != null) {
+                        try {
+                            studentsByUserId.putIfAbsent(Long.parseLong(String.valueOf(idObj)), st);
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
         return records.stream().map(r -> {
-
-            AttendanceRecordResponse res = mapToRecordResponseWithStudent(r, bearerToken);
-
-            res.setSessionId(session.getSessionId());
-
+            AttendanceRecordResponse res = new AttendanceRecordResponse(
+                    r.getId(),
+                    session.getSessionId(),
+                    r.getStudentUserId(),
+                    r.getVerificationAttemptId(),
+                    r.getAttendanceStatus(),
+                    r.getDecision(),
+                    r.getMarkedAt()
+            );
+            if (r.getMarkedAt() != null) {
+                res.setDate(r.getMarkedAt().toLocalDate().toString());
+                res.setTime(r.getMarkedAt().toLocalTime().toString().substring(0, 5));
+            }
+            Map<String, Object> profile = studentsByUserId.get(r.getStudentUserId());
+            if (profile != null) {
+                res.setStudentName(String.valueOf(profile.getOrDefault("fullName", profile.getOrDefault("name", ""))));
+                res.setStudentRollNumber(String.valueOf(profile.getOrDefault("studentId", profile.getOrDefault("rollNumber", ""))));
+                res.setDepartment(String.valueOf(profile.getOrDefault("department", "")));
+                res.setSemester(String.valueOf(profile.getOrDefault("semester", profile.getOrDefault("year", ""))));
+                res.setSection(String.valueOf(profile.getOrDefault("section", "")));
+            } else {
+                res.setStudentName("Student #" + r.getStudentUserId());
+                res.setStudentRollNumber(String.valueOf(r.getStudentUserId()));
+            }
             return res;
-
         }).collect(Collectors.toList());
 
     }
 
     private int statusPriority(String status) {
 
-        if ("PRESENT".equalsIgnoreCase(status)) return 4;
+        if ("PRESENT".equalsIgnoreCase(status)) return 5;
 
-        if ("SUSPICIOUS".equalsIgnoreCase(status)) return 3;
+        if ("SUSPICIOUS".equalsIgnoreCase(status)) return 4;
 
-        if ("REJECTED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status)) return 2;
+        if ("REJECTED".equalsIgnoreCase(status) || "FAILED".equalsIgnoreCase(status)) return 3;
 
-        return 1;
+        if ("PENDING".equalsIgnoreCase(status) || "PENDING_REVIEW".equalsIgnoreCase(status)) return 2;
+
+        if ("ABSENT".equalsIgnoreCase(status)) return 1;
+
+        return 0;
 
     }
 
@@ -637,55 +935,57 @@ public class AttendanceService {
 
     }
 
-    private int computeEligibleCount(AttendanceSessionEntity session, List<Map<String, Object>> allStudents, String bearerToken, int fallbackAttended) {
+    private Optional<Integer> computeEligibleCount(AttendanceSessionEntity session, Map<String, Object> subjectDetails, Optional<List<Map<String, Object>>> allStudentsOpt) {
 
-        Map<String, Object> subjectDetails = null;
+        if (allStudentsOpt == null || allStudentsOpt.isEmpty() || subjectDetails == null || subjectDetails.isEmpty()) {
 
-        try {
+            return Optional.empty();
 
-            subjectDetails = facultyServiceClient.getSubjectDetails(session.getSubjectId(), bearerToken);
+        }
 
-        } catch (Exception ignored) {}
+        String dept = subjectDetails.get("department") != null ? String.valueOf(subjectDetails.get("department")).trim() : "";
 
-        String dept = subjectDetails != null && subjectDetails.get("department") != null ? String.valueOf(subjectDetails.get("department")) : "";
+        String sem = subjectDetails.get("semester") != null ? String.valueOf(subjectDetails.get("semester")).trim() : "";
 
-        String sem = subjectDetails != null && subjectDetails.get("semester") != null ? String.valueOf(subjectDetails.get("semester")) : "";
+        String sec = subjectDetails.get("section") != null ? String.valueOf(subjectDetails.get("section")).trim() : "";
 
-        String sec = subjectDetails != null && subjectDetails.get("section") != null ? String.valueOf(subjectDetails.get("section")) : "";
+        if (dept.isBlank() || sem.isBlank() || sec.isBlank()) {
+
+            return Optional.empty();
+
+        }
+
+        List<Map<String, Object>> allStudents = allStudentsOpt.get();
 
         int eligibleCount = 0;
 
-        if (allStudents != null && !allStudents.isEmpty() && !dept.isBlank()) {
+        for (Map<String, Object> st : allStudents) {
 
-            for (Map<String, Object> st : allStudents) {
+            if (st == null) continue;
 
-                String stDept = String.valueOf(st.getOrDefault("department", ""));
+            Object statusObj = st.get("status");
 
-                String stSem = String.valueOf(st.getOrDefault("semester", st.getOrDefault("year", "")));
+            if (statusObj != null && !"ACTIVE".equalsIgnoreCase(String.valueOf(statusObj).trim())) {
 
-                String stSec = String.valueOf(st.getOrDefault("section", ""));
+                continue;
 
-                if (isDepartmentCompatible(dept, stDept) && isSemesterCompatible(sem, stSem) && isSectionCompatible(sec, stSec)) {
+            }
 
-                    eligibleCount++;
+            String stDept = String.valueOf(st.getOrDefault("department", ""));
 
-                }
+            String stSem = String.valueOf(st.getOrDefault("semester", st.getOrDefault("year", "")));
+
+            String stSec = String.valueOf(st.getOrDefault("section", ""));
+
+            if (isDepartmentCompatible(dept, stDept) && isSemesterCompatible(sem, stSem) && isSectionCompatible(sec, stSec)) {
+
+                eligibleCount++;
 
             }
 
         }
 
-        if (eligibleCount == 0) {
-
-            eligibleCount = Math.max(fallbackAttended, 1);
-
-        } else if (eligibleCount < fallbackAttended) {
-
-            eligibleCount = fallbackAttended;
-
-        }
-
-        return eligibleCount;
+        return Optional.of(eligibleCount);
 
     }
 
@@ -760,145 +1060,207 @@ public class AttendanceService {
 
 
     @Transactional(readOnly = true)
-
     public List<FacultyReportResponse> getFacultyAttendanceReports(Long facultyUserId, String bearerToken) {
-
         List<AttendanceSessionEntity> sessions = sessionRepository.findByFacultyUserId(facultyUserId);
-
-        List<FacultyReportResponse> reports = new ArrayList<>();
-
-
-
-        List<Map<String, Object>> allStudents = studentServiceClient.getAllStudents(bearerToken);
-
-
-
-        for (AttendanceSessionEntity s : sessions) {
-
-            Map<String, Object> subjectDetails = null;
-
-            try {
-
-                subjectDetails = facultyServiceClient.getSubjectDetails(s.getSubjectId(), bearerToken);
-
-            } catch (Exception ignored) {}
-
-
-
-            String dept = subjectDetails != null && subjectDetails.get("department") != null ? String.valueOf(subjectDetails.get("department")) : "";
-
-            String sem = subjectDetails != null && subjectDetails.get("semester") != null ? String.valueOf(subjectDetails.get("semester")) : "";
-
-            String sec = subjectDetails != null && subjectDetails.get("section") != null ? String.valueOf(subjectDetails.get("section")) : "";
-
-
-
-            List<AttendanceRecordResponse> participants = getSessionParticipants(s.getSessionId(), facultyUserId, bearerToken);
-
-            int attended = (int) participants.stream()
-
-                    .filter(p -> "PRESENT".equalsIgnoreCase(p.getAttendanceStatus()))
-
-                    .map(AttendanceRecordResponse::getStudentUserId)
-
-                    .filter(Objects::nonNull)
-
-                    .distinct()
-
-                    .count();
-
-
-
-            int eligibleCount = 0;
-
-            if (allStudents != null && !allStudents.isEmpty() && !dept.isBlank()) {
-
-                for (Map<String, Object> st : allStudents) {
-
-                    String stDept = String.valueOf(st.getOrDefault("department", ""));
-
-                    String stSem = String.valueOf(st.getOrDefault("semester", st.getOrDefault("year", "")));
-
-                    String stSec = String.valueOf(st.getOrDefault("section", ""));
-
-                    if (isDepartmentCompatible(dept, stDept) && isSemesterCompatible(sem, stSem) && isSectionCompatible(sec, stSec)) {
-
-                        eligibleCount++;
-
-                    }
-
-                }
-
-            }
-
-            if (eligibleCount == 0) {
-
-                eligibleCount = Math.max(attended, 1);
-
-            } else if (eligibleCount < attended) {
-
-                eligibleCount = attended;
-
-            }
-
-
-
-            double percentage = Math.round((attended * 100.0 / eligibleCount) * 10.0) / 10.0;
-
-
-
-            String realSubjectCode = subjectDetails != null && subjectDetails.get("subjectCode") != null
-
-                    ? String.valueOf(subjectDetails.get("subjectCode"))
-
-                    : resolveSubjectCode(s.getSubjectId(), bearerToken);
-
-
-
-            reports.add(new FacultyReportResponse(
-
-                    s.getSessionId(),
-
-                    s.getSubjectId(),
-
-                    realSubjectCode,
-
-                    s.getSubjectName() != null ? s.getSubjectName() : realSubjectCode,
-
-                    s.getSessionDate(),
-
-                    s.getStartTime(),
-
-                    s.getEndTime(),
-
-                    60,
-
-                    dept,
-
-                    sem,
-
-                    sec,
-
-                    s.getStatus(),
-
-                    attended,
-
-                    eligibleCount,
-
-                    percentage,
-
-                    participants
-
-            ));
-
+        if (sessions == null || sessions.isEmpty()) {
+            return new ArrayList<>();
         }
 
+        // 1. Fetch all students ONCE and index by userId/id for fast in-memory enrichment
+        List<Map<String, Object>> allStudents = null;
+        try {
+            allStudents = studentServiceClient.getAllStudents(bearerToken);
+        } catch (Exception ignored) {}
 
+        Map<Long, Map<String, Object>> studentsByUserId = new HashMap<>();
+        if (allStudents != null) {
+            for (Map<String, Object> st : allStudents) {
+                Object uidObj = st.get("userId");
+                Object idObj = st.get("id");
+                if (uidObj != null) {
+                    try {
+                        studentsByUserId.put(Long.parseLong(String.valueOf(uidObj)), st);
+                    } catch (NumberFormatException ignored) {}
+                }
+                if (idObj != null) {
+                    try {
+                        studentsByUserId.putIfAbsent(Long.parseLong(String.valueOf(idObj)), st);
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
 
-        reports.sort((a, b) -> b.getSessionId().compareTo(a.getSessionId()));
+        // 2. Batch fetch ALL attendance records for all faculty-owned sessions in ONE SQL query
+        Set<String> allSessionKeys = new HashSet<>();
+        Map<String, String> keyToCanonical = new HashMap<>();
+        for (AttendanceSessionEntity s : sessions) {
+            if (s.getSessionId() != null) {
+                allSessionKeys.add(s.getSessionId());
+                keyToCanonical.put(s.getSessionId(), s.getSessionId());
+            }
+            if (s.getId() != null) {
+                String numKey = String.valueOf(s.getId());
+                allSessionKeys.add(numKey);
+                keyToCanonical.putIfAbsent(numKey, s.getSessionId());
+            }
+        }
+
+        List<AttendanceRecordEntity> allRecords = allSessionKeys.isEmpty()
+                ? new ArrayList<>()
+                : recordRepository.findBySessionIdIn(allSessionKeys);
+
+        // Merge duplicate canonical/numeric rows per (session, student) using existing priority rule
+        Map<String, Map<Long, AttendanceRecordEntity>> recordsBySession = new HashMap<>();
+        for (AttendanceRecordEntity r : allRecords) {
+            if (r.getStudentUserId() == null) continue;
+            String canonical = keyToCanonical.getOrDefault(r.getSessionId(), r.getSessionId());
+            recordsBySession
+                    .computeIfAbsent(canonical, k -> new LinkedHashMap<>())
+                    .merge(r.getStudentUserId(), r, this::pickPreferredRecord);
+        }
+
+        // 3. Cache subject details per distinct subjectId (eliminates N redundant HTTP calls)
+        Map<String, Map<String, Object>> subjectCache = new HashMap<>();
+        List<FacultyReportResponse> reports = new ArrayList<>(sessions.size());
+
+        // Sort newest sessions first by date, startTime, and numeric id
+        List<AttendanceSessionEntity> sortedSessions = new ArrayList<>(sessions);
+        sortedSessions.sort((a, b) -> {
+            String da = a.getSessionDate() != null ? a.getSessionDate() : "";
+            String db = b.getSessionDate() != null ? b.getSessionDate() : "";
+            int cDate = db.compareTo(da);
+            if (cDate != 0) return cDate;
+            String ta = a.getStartTime() != null ? a.getStartTime() : "";
+            String tb = b.getStartTime() != null ? b.getStartTime() : "";
+            int cTime = tb.compareTo(ta);
+            if (cTime != 0) return cTime;
+            long ia = a.getId() != null ? a.getId() : 0L;
+            long ib = b.getId() != null ? b.getId() : 0L;
+            return Long.compare(ib, ia);
+        });
+
+        for (AttendanceSessionEntity s : sortedSessions) {
+            String subKey = s.getSubjectId() != null ? s.getSubjectId() : "";
+            Map<String, Object> subjectDetails = subjectCache.computeIfAbsent(subKey, k -> {
+                if (k.isBlank()) return null;
+                try {
+                    return facultyServiceClient.getSubjectDetails(k, bearerToken);
+                } catch (Exception ignored) {
+                    return null;
+                }
+            });
+
+            String dept = subjectDetails != null && subjectDetails.get("department") != null ? String.valueOf(subjectDetails.get("department")) : "";
+            String sem = subjectDetails != null && subjectDetails.get("semester") != null ? String.valueOf(subjectDetails.get("semester")) : "";
+            String sec = subjectDetails != null && subjectDetails.get("section") != null ? String.valueOf(subjectDetails.get("section")) : "";
+
+            Collection<AttendanceRecordEntity> merged = recordsBySession
+                    .getOrDefault(s.getSessionId(), Collections.emptyMap())
+                    .values();
+
+            List<AttendanceRecordResponse> participants = new ArrayList<>(merged.size());
+            for (AttendanceRecordEntity r : merged) {
+                AttendanceRecordResponse res = new AttendanceRecordResponse(
+                        r.getId(),
+                        s.getSessionId(),
+                        r.getStudentUserId(),
+                        r.getVerificationAttemptId(),
+                        r.getAttendanceStatus(),
+                        r.getDecision(),
+                        r.getMarkedAt()
+                );
+                if (r.getMarkedAt() != null) {
+                    res.setDate(r.getMarkedAt().toLocalDate().toString());
+                    res.setTime(r.getMarkedAt().toLocalTime().toString().substring(0, 5));
+                }
+                Map<String, Object> profile = studentsByUserId.get(r.getStudentUserId());
+                if (profile != null) {
+                    res.setStudentName(String.valueOf(profile.getOrDefault("fullName", profile.getOrDefault("name", ""))));
+                    res.setStudentRollNumber(String.valueOf(profile.getOrDefault("studentId", profile.getOrDefault("rollNumber", ""))));
+                    res.setDepartment(String.valueOf(profile.getOrDefault("department", "")));
+                    res.setSemester(String.valueOf(profile.getOrDefault("semester", profile.getOrDefault("year", ""))));
+                    res.setSection(String.valueOf(profile.getOrDefault("section", "")));
+                } else {
+                    res.setStudentName("Student #" + r.getStudentUserId());
+                    res.setStudentRollNumber(String.valueOf(r.getStudentUserId()));
+                    res.setDepartment(dept);
+                    res.setSemester(sem);
+                    res.setSection(sec);
+                }
+                participants.add(res);
+            }
+
+            int attended = (int) participants.stream()
+                    .filter(p -> "PRESENT".equalsIgnoreCase(p.getAttendanceStatus()))
+                    .map(AttendanceRecordResponse::getStudentUserId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .count();
+
+            int eligibleCount = 0;
+            if (allStudents != null && !allStudents.isEmpty() && !dept.isBlank()) {
+                for (Map<String, Object> st : allStudents) {
+                    String stDept = String.valueOf(st.getOrDefault("department", ""));
+                    String stSem = String.valueOf(st.getOrDefault("semester", st.getOrDefault("year", "")));
+                    String stSec = String.valueOf(st.getOrDefault("section", ""));
+                    if (isDepartmentCompatible(dept, stDept) && isSemesterCompatible(sem, stSem) && isSectionCompatible(sec, stSec)) {
+                        eligibleCount++;
+                    }
+                }
+            }
+            if (eligibleCount == 0) {
+                eligibleCount = Math.max(attended, participants.size());
+            } else if (eligibleCount < attended) {
+                eligibleCount = attended;
+            }
+
+            double percentage = eligibleCount > 0
+                    ? Math.round((attended * 100.0 / eligibleCount) * 10.0) / 10.0
+                    : 0.0;
+
+            String realSubjectCode = (s.getSubjectCode() != null && !s.getSubjectCode().isBlank())
+                    ? s.getSubjectCode()
+                    : (subjectDetails != null && subjectDetails.get("subjectCode") != null
+                            ? String.valueOf(subjectDetails.get("subjectCode"))
+                            : (s.getSubjectId() != null ? s.getSubjectId() : ""));
+
+            int durationMins = computeSessionDurationMinutes(s.getStartTime(), s.getEndTime());
+            reports.add(new FacultyReportResponse(
+                    s.getSessionId(),
+                    s.getSubjectId(),
+                    realSubjectCode,
+                    s.getSubjectName() != null ? s.getSubjectName() : realSubjectCode,
+                    s.getSessionDate(),
+                    s.getStartTime(),
+                    s.getEndTime(),
+                    durationMins,
+                    dept,
+                    sem,
+                    sec,
+                    s.getStatus(),
+                    attended,
+                    eligibleCount,
+                    percentage,
+                    participants
+            ));
+        }
 
         return reports;
+    }
 
+    private int computeSessionDurationMinutes(String startTime, String endTime) {
+        if (startTime == null || endTime == null || startTime.isBlank() || endTime.isBlank()) {
+            return 0;
+        }
+        try {
+            java.time.LocalTime st = java.time.LocalTime.parse(startTime.length() >= 5 ? startTime.substring(0, 5) : startTime);
+            java.time.LocalTime et = java.time.LocalTime.parse(endTime.length() >= 5 ? endTime.substring(0, 5) : endTime);
+            long mins = java.time.Duration.between(st, et).toMinutes();
+            if (mins < 0) mins += 24 * 60;
+            return (int) mins;
+        } catch (Exception ignored) {
+            return 0;
+        }
     }
 
 
@@ -943,9 +1305,11 @@ public class AttendanceService {
 
         session.setStatus("LIVE");
 
-        session.setQrIssuedAt(LocalDateTime.now());
+        LocalDateTime nowIst = LocalDateTime.now(ZoneId.of("Asia/Kolkata"));
 
-        session.setQrExpiresAt(LocalDateTime.now().plusMinutes(60));
+        session.setQrIssuedAt(nowIst);
+
+        session.setQrExpiresAt(nowIst.plusMinutes(60));
 
         AttendanceSessionEntity saved = sessionRepository.save(session);
 
@@ -957,8 +1321,6 @@ public class AttendanceService {
 
 
 
-    @Transactional
-
     public AttendanceSessionResponse closeSession(Long id, Long facultyUserId) {
 
         return closeSession(String.valueOf(id), facultyUserId);
@@ -967,13 +1329,15 @@ public class AttendanceService {
 
 
 
-    @Transactional
-
+    /**
+     * Atomically closes a session in a short write transaction and runs ABSENT marking
+     * strictly AFTER the transaction commits and releases its JDBC connection.
+     * Prevents Hikari pool deadlocks when concurrent closes arrive and avoids redundant
+     * roster lookups for already-closed sessions.
+     */
     public AttendanceSessionResponse closeSession(String idOrSessionId, Long facultyUserId) {
 
-        AttendanceSessionEntity session = findSessionByIdOrSessionId(idOrSessionId);
-
-
+        AttendanceSessionEntity session = inReadTx(() -> findSessionByIdOrSessionId(idOrSessionId));
 
         if (!session.getFacultyUserId().equals(facultyUserId)) {
 
@@ -981,21 +1345,38 @@ public class AttendanceService {
 
         }
 
+        LocalDateTime nowLocal = LocalDateTime.now();
 
+        Integer updated = inWriteTx(() -> sessionRepository.closeSessionIfActive(session.getId(), nowLocal));
 
-        session.setStatus("CLOSED");
+        boolean wonClose = (updated != null && updated > 0);
 
-        AttendanceSessionEntity saved = sessionRepository.save(session);
+        AttendanceSessionEntity latest = inReadTx(() -> findSessionByIdOrSessionId(idOrSessionId));
 
+        if (wonClose && absentMarkingService != null) {
 
+            // Runs outside any DB transaction so remote HTTP roster lookups hold zero Hikari connections.
+            try {
 
-        return mapToResponse(saved, null, null, true);
+                absentMarkingService.markAbsentForSession(latest);
+
+            } catch (Exception ignored) {}
+
+        }
+
+        return mapToResponse(latest, null, null, true);
 
     }
 
 
 
     public boolean isStudentEligibleForSubject(Long studentUserId, Map<String, Object> subjectDetails, String bearerToken) {
+
+        return isStudentEligibleForSubject(studentUserId, subjectDetails, bearerToken, null);
+
+    }
+
+    private boolean isStudentEligibleForSubject(Long studentUserId, Map<String, Object> subjectDetails, String bearerToken, Map<String, Object> cachedStudentProfile) {
 
         if (studentUserId == null || bearerToken == null || bearerToken.isBlank()) {
 
@@ -1011,7 +1392,11 @@ public class AttendanceService {
 
 
 
-        Map<String, Object> studentProfile = studentServiceClient.getStudentProfile(bearerToken);
+        Map<String, Object> studentProfile = (cachedStudentProfile != null && !cachedStudentProfile.isEmpty())
+
+                ? cachedStudentProfile
+
+                : studentServiceClient.getStudentProfile(bearerToken);
 
         if (studentProfile == null || studentProfile.isEmpty()) {
 
@@ -1193,15 +1578,25 @@ public class AttendanceService {
 
 
 
+        Map<String, Object> cachedProfile = null;
+
+        try {
+
+            cachedProfile = studentServiceClient.getStudentProfile(bearerToken);
+
+        } catch (Exception ignored) {}
+
+        Map<String, Map<String, Object>> subjectDetailsCache = new HashMap<>();
+
         List<AttendanceSessionResponse> eligibleSessions = new ArrayList<>();
 
         for (AttendanceSessionEntity s : validSessions) {
 
             try {
 
-                Map<String, Object> subjectDetails = facultyServiceClient.getSubjectDetails(s.getSubjectId(), bearerToken);
+                Map<String, Object> subjectDetails = fetchSubjectDetailsCached(s.getSubjectId(), bearerToken, subjectDetailsCache);
 
-                if (isStudentEligibleForSubject(studentUserId, subjectDetails, bearerToken)) {
+                if (isStudentEligibleForSubject(studentUserId, subjectDetails, bearerToken, cachedProfile)) {
 
                     String liveCode = extractSubjectField(subjectDetails, "subjectCode", s.getSubjectCode());
                     eligibleSessions.add(mapToResponse(s, null, liveCode, false));
@@ -1224,8 +1619,6 @@ public class AttendanceService {
 
 
 
-    @Transactional
-
     public QrValidationResponse verifyQr(VerifyQrRequest request, Long studentUserId, String bearerToken) {
 
         if (request.getQrToken() == null || request.getQrToken().isBlank()) {
@@ -1240,13 +1633,9 @@ public class AttendanceService {
 
 
 
-        AttendanceSessionEntity session = sessionRepository.findAll().stream()
+        AttendanceSessionEntity session = inReadTx(() -> sessionRepository.findTopByQrTokenHashOrderByIdDesc(inputHash)
 
-                .filter(s -> inputHash.equals(s.getQrTokenHash()))
-
-                .findFirst()
-
-                .orElseThrow(() -> new AttendanceException("Invalid or unrecognized QR token.", HttpStatus.BAD_REQUEST));
+                .orElseThrow(() -> new AttendanceException("Invalid or unrecognized QR token.", HttpStatus.BAD_REQUEST)));
 
 
 
@@ -1262,25 +1651,16 @@ public class AttendanceService {
 
 
 
-        // Verify Student Subject Eligibility BEFORE QR_VALID
-
-        Map<String, Object> subjectDetails = facultyServiceClient.getSubjectDetails(session.getSubjectId(), bearerToken);
-
-        if (!isStudentEligibleForSubject(studentUserId, subjectDetails, bearerToken)) {
-
-            throw new AttendanceException("Access Denied: You are not enrolled or eligible to attend sessions for this subject/department.", HttpStatus.FORBIDDEN);
-
-        }
+        // Remote HTTP eligibility check runs OUTSIDE any DB transaction (holds zero Hikari connections).
+        verifyStudentSubjectEligibility(session.getSubjectId(), studentUserId, bearerToken);
 
 
 
-        return processAttendanceEntry(session, studentUserId, bearerToken);
+        return processAttendanceEntry(session.getId(), studentUserId, bearerToken);
 
     }
 
 
-
-    @Transactional
 
     public QrValidationResponse verifyCode(VerifyCodeRequest request, Long studentUserId, String bearerToken) {
 
@@ -1296,131 +1676,112 @@ public class AttendanceService {
 
 
 
-        AttendanceSessionEntity session = sessionRepository.findAll().stream()
+        AttendanceSessionEntity session = inReadTx(() -> sessionRepository.findTopByAttendanceCodeAndStatusInOrderByIdDesc(
 
-                .filter(s -> ("LIVE".equals(s.getStatus()) || "ACTIVE".equals(s.getStatus())) && inputCode.equals(s.getAttendanceCode()))
+                        inputCode, Arrays.asList("LIVE", "ACTIVE"))
 
-                .findFirst()
-
-                .orElseThrow(() -> new AttendanceException("Invalid, closed, or expired attendance code.", HttpStatus.BAD_REQUEST));
+                .orElseThrow(() -> new AttendanceException("Invalid, closed, or expired attendance code.", HttpStatus.BAD_REQUEST)));
 
 
 
-        return processAttendanceEntry(session, studentUserId, bearerToken);
+        if (request.getSessionId() != null && !request.getSessionId().isBlank()) {
+
+            if (!session.getSessionId().equalsIgnoreCase(request.getSessionId().trim())) {
+
+                throw new AttendanceException("Attendance code does not belong to the specified session.", HttpStatus.BAD_REQUEST);
+
+            }
+
+        }
+
+
+
+        // Remote HTTP eligibility check runs OUTSIDE any DB transaction (holds zero Hikari connections).
+        verifyStudentSubjectEligibility(session.getSubjectId(), studentUserId, bearerToken);
+
+
+
+        return processAttendanceEntry(session.getId(), studentUserId, bearerToken);
 
     }
 
 
 
-    private QrValidationResponse processAttendanceEntry(AttendanceSessionEntity session, Long studentUserId, String bearerToken) {
+    private void verifyStudentSubjectEligibility(String subjectId, Long studentUserId, String bearerToken) {
 
-        ZonedDateTime nowIst = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
+        Map<String, Object> subjectDetails = facultyServiceClient.getSubjectDetails(subjectId, bearerToken);
 
+        if (!isStudentEligibleForSubject(studentUserId, subjectDetails, bearerToken)) {
 
-
-        if (session.isExpired(nowIst) || "CLOSED".equalsIgnoreCase(session.getStatus()) || "EXPIRED".equalsIgnoreCase(session.getStatus())) {
-
-            if (!"CLOSED".equals(session.getStatus())) {
-
-                session.setStatus("CLOSED");
-
-                sessionRepository.save(session);
-
-            }
-
-            throw new AttendanceException("Attendance session has expired.", HttpStatus.BAD_REQUEST);
+            throw new AttendanceException("Access Denied: You are not enrolled or eligible to attend sessions for this subject/department.", HttpStatus.FORBIDDEN);
 
         }
 
-
-
-        if (!"LIVE".equals(session.getStatus()) && !"ACTIVE".equals(session.getStatus())) {
-
-            throw new AttendanceException("Attendance session is not active (Status: " + session.getStatus() + ").", HttpStatus.BAD_REQUEST);
-
-        }
+    }
 
 
 
-        if (session.getQrExpiresAt() != null && LocalDateTime.now().isAfter(session.getQrExpiresAt())) {
+    private QrValidationResponse processAttendanceEntry(Long sessionDbId, Long studentUserId, String bearerToken) {
 
-            session.setStatus("EXPIRED");
+        AttendanceVerificationAttemptEntity attempt;
+        String canonicalSessionId;
 
-            sessionRepository.save(session);
+        try {
+            // Short write transaction: re-read session state (guards against concurrent closure race)
+            // and persist attempt + PENDING record atomically without holding a connection during HTTP calls.
+            AttendanceVerificationAttemptEntity savedAttempt = inWriteTx(() -> {
+                AttendanceSessionEntity current = sessionRepository.findById(sessionDbId)
+                        .orElseThrow(() -> new AttendanceException("Attendance session not found.", HttpStatus.NOT_FOUND));
 
-            throw new AttendanceException("Attendance session / code has expired.", HttpStatus.BAD_REQUEST);
+                ZonedDateTime nowIst = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
 
-        }
+                if (current.isExpired(nowIst) || "CLOSED".equalsIgnoreCase(current.getStatus()) || "EXPIRED".equalsIgnoreCase(current.getStatus())) {
+                    if (!"CLOSED".equals(current.getStatus())) {
+                        current.setStatus("CLOSED");
+                        sessionRepository.save(current);
+                    }
+                    throw new AttendanceException("Attendance session has expired.", HttpStatus.BAD_REQUEST);
+                }
 
+                if (!"LIVE".equals(current.getStatus()) && !"ACTIVE".equals(current.getStatus())) {
+                    throw new AttendanceException("Attendance session is not active (Status: " + current.getStatus() + ").", HttpStatus.BAD_REQUEST);
+                }
 
+                if (current.getQrExpiresAt() != null && nowIst.toLocalDateTime().isAfter(current.getQrExpiresAt())) {
+                    current.setStatus("EXPIRED");
+                    sessionRepository.save(current);
+                    throw new AttendanceException("Attendance session / code has expired.", HttpStatus.BAD_REQUEST);
+                }
 
-        // Check duplicate attendance
+                if (recordRepository.existsBySessionIdAndStudentUserId(current.getSessionId(), studentUserId)) {
+                    throw new AttendanceException("Duplicate attendance attempt: You have already submitted attendance for this session.", HttpStatus.CONFLICT);
+                }
 
-        if (recordRepository.existsBySessionIdAndStudentUserId(session.getSessionId(), studentUserId)) {
+                String attemptId = "ATTEMPT_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+                AttendanceVerificationAttemptEntity newAttempt = new AttendanceVerificationAttemptEntity(
+                        attemptId,
+                        current.getSessionId(),
+                        studentUserId
+                );
+                verificationAttemptRepository.saveAndFlush(newAttempt);
 
+                AttendanceRecordEntity record = new AttendanceRecordEntity(
+                        current.getSessionId(),
+                        studentUserId,
+                        attemptId
+                );
+                recordRepository.saveAndFlush(record);
+                return newAttempt;
+            });
+            attempt = savedAttempt;
+            canonicalSessionId = savedAttempt.getSessionId();
+        } catch (DataIntegrityViolationException dupEx) {
             throw new AttendanceException("Duplicate attendance attempt: You have already submitted attendance for this session.", HttpStatus.CONFLICT);
-
         }
 
-
-
-        // Create verification attempt
-
-        String attemptId = "ATTEMPT_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
-
-        AttendanceVerificationAttemptEntity attempt = new AttendanceVerificationAttemptEntity(
-
-                attemptId,
-
-                session.getSessionId(),
-
-                studentUserId
-
-        );
-
-        verificationAttemptRepository.save(attempt);
-
-
-
-        // Create attendance record in PENDING state
-
-        AttendanceRecordEntity record = new AttendanceRecordEntity(
-
-                session.getSessionId(),
-
-                studentUserId,
-
-                attemptId
-
-        );
-
-        recordRepository.save(record);
-
-
-
-        // Perform initial fraud assessment for QR/Code entry
-
-        evaluateAndUpdateRecord(attempt, bearerToken);
-
-
-
-        return new QrValidationResponse(
-
-                attempt.getAttemptId(),
-
-                session.getSessionId(),
-
-                attempt.getQrStatus(),
-
-                attempt.getFaceStatus(),
-
-                attempt.getLocationStatus(),
-
-                attempt.getDeviceStatus(),
-
-                attempt.getOverallStatus()
-
-        );
+        // Initial fraud evaluation runs OUTSIDE the write transaction so Hikari is not held during HTTP calls.
+        Map<String, Object> evalRes = evaluateAndUpdateRecordInternal(attempt, bearerToken);
+        return buildQrValidationResponse(attempt, canonicalSessionId, evalRes);
 
     }
 
@@ -1443,25 +1804,34 @@ public class AttendanceService {
         } else if ("DEVICE".equalsIgnoreCase(signalType)) {
             attempt.setDeviceStatus(status);
         } else if ("LOCATION".equalsIgnoreCase(signalType)) {
+            String existingLoc = attempt.getLocationStatus();
+            boolean isExistingConfirmedFailure = existingLoc != null && (
+                    "LOCATION_OUTSIDE_RADIUS".equalsIgnoreCase(existingLoc)
+                    || "LOCATION_OUT_OF_BOUNDS".equalsIgnoreCase(existingLoc)
+                    || "OUT_OF_BOUNDS".equalsIgnoreCase(existingLoc)
+                    || "LOCATION_SPOOFED".equalsIgnoreCase(existingLoc)
+            );
+            boolean isIncomingRetryable = status != null && (
+                    "LOCATION_UNCERTAIN".equalsIgnoreCase(status)
+                    || "LOCATION_STALE".equalsIgnoreCase(status)
+                    || "SESSION_LOCATION_UNAVAILABLE".equalsIgnoreCase(status)
+            );
+            boolean isIncomingValid = "LOCATION_VALID".equalsIgnoreCase(status);
+            // Never let a retryable signal overwrite a confirmed out-of-bounds/spoofed outcome
+            if (isExistingConfirmedFailure && (isIncomingRetryable || isIncomingValid)) {
+                return buildQrValidationResponse(attempt, attempt.getSessionId(), null);
+            }
             attempt.setLocationStatus(status);
         } else {
             throw new AttendanceException("Unsupported verification signal type: " + signalType, HttpStatus.BAD_REQUEST);
         }
 
-        attempt.setUpdatedAt(LocalDateTime.now());
+        attempt.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
         AttendanceVerificationAttemptEntity saved = verificationAttemptRepository.save(attempt);
 
-        evaluateAndUpdateRecord(saved, bearerToken);
+        Map<String, Object> evalRes = evaluateAndUpdateRecordInternal(saved, bearerToken);
 
-        return new QrValidationResponse(
-                saved.getAttemptId(),
-                saved.getSessionId(),
-                saved.getQrStatus(),
-                saved.getFaceStatus(),
-                saved.getLocationStatus(),
-                saved.getDeviceStatus(),
-                saved.getOverallStatus()
-        );
+        return buildQrValidationResponse(saved, saved.getSessionId(), evalRes);
     }
 
     @Transactional
@@ -1475,20 +1845,12 @@ public class AttendanceService {
         }
 
         AttendanceVerificationAttemptEntity attempt = resolveAttemptForUpdate(canonicalSessionId, sessionId, attemptId, studentUserId);
-        attempt.setUpdatedAt(LocalDateTime.now());
+        attempt.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
         AttendanceVerificationAttemptEntity saved = verificationAttemptRepository.save(attempt);
 
-        evaluateAndUpdateRecord(saved, bearerToken);
+        Map<String, Object> evalRes = evaluateAndUpdateRecordInternal(saved, bearerToken);
 
-        return new QrValidationResponse(
-                saved.getAttemptId(),
-                saved.getSessionId(),
-                saved.getQrStatus(),
-                saved.getFaceStatus(),
-                saved.getLocationStatus(),
-                saved.getDeviceStatus(),
-                saved.getOverallStatus()
-        );
+        return buildQrValidationResponse(saved, saved.getSessionId(), evalRes);
     }
 
     private AttendanceVerificationAttemptEntity resolveAttemptForUpdate(String canonicalSessionId, String rawSessionId,
@@ -1533,20 +1895,12 @@ public class AttendanceService {
         if (deviceStatus != null) attempt.setDeviceStatus(deviceStatus);
         if (locationStatus != null) attempt.setLocationStatus(locationStatus);
 
-        attempt.setUpdatedAt(LocalDateTime.now());
+        attempt.setUpdatedAt(LocalDateTime.now(ZoneId.of("Asia/Kolkata")));
         AttendanceVerificationAttemptEntity saved = verificationAttemptRepository.save(attempt);
 
-        evaluateAndUpdateRecord(saved, bearerToken);
+        Map<String, Object> evalRes = evaluateAndUpdateRecordInternal(saved, bearerToken);
 
-        return new QrValidationResponse(
-                saved.getAttemptId(),
-                saved.getSessionId(),
-                saved.getQrStatus(),
-                saved.getFaceStatus(),
-                saved.getLocationStatus(),
-                saved.getDeviceStatus(),
-                saved.getOverallStatus()
-        );
+        return buildQrValidationResponse(saved, saved.getSessionId(), evalRes);
     }
 
 
@@ -1561,7 +1915,67 @@ public class AttendanceService {
 
 
 
+    private QrValidationResponse buildQrValidationResponse(AttendanceVerificationAttemptEntity attempt, String sessionId, Map<String, Object> evalRes) {
+
+        QrValidationResponse res = new QrValidationResponse(
+
+                attempt.getAttemptId(),
+
+                sessionId,
+
+                attempt.getQrStatus(),
+
+                attempt.getFaceStatus(),
+
+                attempt.getLocationStatus(),
+
+                attempt.getDeviceStatus(),
+
+                attempt.getOverallStatus()
+
+        );
+
+        if (evalRes != null) {
+
+            Object scoreObj = evalRes.get("mlAnomalyScore");
+
+            if (scoreObj instanceof Number) {
+
+                double score = ((Number) scoreObj).doubleValue();
+
+                if (Double.isFinite(score)) {
+
+                    res.setMlAnomalyScore(score);
+
+                }
+
+            }
+
+            Object labelObj = evalRes.get("mlAnomalyLabel");
+
+            if (labelObj != null && !String.valueOf(labelObj).isBlank() && !"null".equalsIgnoreCase(String.valueOf(labelObj))) {
+
+                res.setMlAnomalyLabel(String.valueOf(labelObj));
+
+            }
+
+        }
+
+        return res;
+
+    }
+
+
+
     public void evaluateAndUpdateRecord(AttendanceVerificationAttemptEntity attempt, String bearerToken) {
+
+        evaluateAndUpdateRecordInternal(attempt, bearerToken);
+
+    }
+
+
+
+    private Map<String, Object> evaluateAndUpdateRecordInternal(AttendanceVerificationAttemptEntity attempt, String bearerToken) {
 
         Map<String, Object> req = Map.of(
 
@@ -1655,6 +2069,66 @@ public class AttendanceService {
 
         }
 
+
+
+        if (mlFeatureClient != null && isAllSignalsComplete(attempt)) {
+
+            final String completedAttemptId = attempt.getAttemptId();
+
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+                    @Override
+
+                    public void afterCommit() {
+
+                        mlFeatureClient.triggerFeatureGeneration(completedAttemptId, bearerToken);
+
+                    }
+
+                });
+
+            } else {
+
+                mlFeatureClient.triggerFeatureGeneration(completedAttemptId, bearerToken);
+
+            }
+
+        }
+
+
+
+        return evalRes;
+
+    }
+
+
+
+    private boolean isAllSignalsComplete(AttendanceVerificationAttemptEntity attempt) {
+
+        return isSignalComplete(attempt.getQrStatus())
+
+                && isSignalComplete(attempt.getFaceStatus())
+
+                && isSignalComplete(attempt.getDeviceStatus())
+
+                && isSignalComplete(attempt.getLocationStatus());
+
+    }
+
+
+
+    private boolean isSignalComplete(String signal) {
+
+        return signal != null
+
+                && !signal.isBlank()
+
+                && !"NOT_AVAILABLE".equalsIgnoreCase(signal)
+
+                && !"SERVICE_UNAVAILABLE".equalsIgnoreCase(signal);
+
     }
 
 
@@ -1665,39 +2139,69 @@ public class AttendanceService {
 
         List<AttendanceRecordEntity> rawRecords = recordRepository.findByStudentUserId(studentUserId);
 
+        // Batch-load all sessions referenced by sessionId strings in ONE query (eliminates N+1)
+        Map<String, AttendanceSessionEntity> sessionCache = new HashMap<>();
+        Set<String> sessionIdKeys = new LinkedHashSet<>();
+        for (AttendanceRecordEntity r : rawRecords) {
+            if (r.getSessionId() != null && !r.getSessionId().isBlank()) {
+                sessionIdKeys.add(r.getSessionId());
+            }
+        }
+        if (!sessionIdKeys.isEmpty()) {
+            for (AttendanceSessionEntity s : sessionRepository.findBySessionIdIn(sessionIdKeys)) {
+                if (s.getSessionId() != null) sessionCache.put(s.getSessionId(), s);
+                if (s.getId() != null) sessionCache.put(String.valueOf(s.getId()), s);
+            }
+            for (String key : sessionIdKeys) {
+                if (!sessionCache.containsKey(key)) {
+                    try {
+                        sessionRepository.findById(Long.parseLong(key)).ifPresent(s -> {
+                            sessionCache.put(key, s);
+                            if (s.getSessionId() != null) sessionCache.put(s.getSessionId(), s);
+                        });
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+
         Map<String, AttendanceRecordEntity> deduped = new LinkedHashMap<>();
 
         for (AttendanceRecordEntity r : rawRecords) {
-
             String canonicalSid = r.getSessionId() != null ? r.getSessionId() : String.valueOf(r.getId());
-
-            if (r.getSessionId() != null) {
-
-                var sOpt = sessionRepository.findBySessionId(r.getSessionId()).or(() -> {
-
-                    try {
-
-                        return sessionRepository.findById(Long.parseLong(r.getSessionId()));
-
-                    } catch (Exception e) {
-
-                        return Optional.empty();
-
-                    }
-
-                });
-
-                if (sOpt.isPresent()) {
-
-                    canonicalSid = sOpt.get().getSessionId();
-
-                }
-
+            AttendanceSessionEntity cached = r.getSessionId() != null ? sessionCache.get(r.getSessionId()) : null;
+            if (cached != null) {
+                canonicalSid = cached.getSessionId();
             }
-
             deduped.merge(canonicalSid, r, this::pickPreferredRecord);
-
         }
+
+        // Batch-load all referenced verification attempts in ONE query (eliminates N+1)
+        Set<String> attemptIds = new LinkedHashSet<>();
+        for (AttendanceRecordEntity r : deduped.values()) {
+            if (r.getVerificationAttemptId() != null && !r.getVerificationAttemptId().isBlank()) {
+                attemptIds.add(r.getVerificationAttemptId());
+            }
+        }
+        Map<String, AttendanceVerificationAttemptEntity> attemptsById = new HashMap<>();
+        if (!attemptIds.isEmpty()) {
+            for (AttendanceVerificationAttemptEntity a : verificationAttemptRepository.findByAttemptIdIn(attemptIds)) {
+                if (a.getAttemptId() != null) {
+                    attemptsById.put(a.getAttemptId(), a);
+                }
+            }
+        }
+
+        // Batch-resolve faculty names in a single internal call (zero N+1)
+        Set<Long> facultyUserIds = new LinkedHashSet<>();
+        for (String canonicalSid : deduped.keySet()) {
+            AttendanceSessionEntity s = sessionCache.get(canonicalSid);
+            if (s != null && s.getFacultyUserId() != null) {
+                facultyUserIds.add(s.getFacultyUserId());
+            }
+        }
+        Map<Long, String> facultyNamesByUserId = facultyUserIds.isEmpty()
+                ? Collections.emptyMap()
+                : facultyServiceClient.getFacultyNamesByUserIdsInternal(facultyUserIds);
 
         return deduped.entrySet().stream()
 
@@ -1711,39 +2215,37 @@ public class AttendanceService {
 
                     String subjectName = "Class Session";
 
+                    String facultyName = null;
+
                     String date = r.getMarkedAt() != null ? r.getMarkedAt().toLocalDate().toString() : "";
 
                     String time = r.getMarkedAt() != null ? r.getMarkedAt().toLocalTime().toString().substring(0, 5) : "";
 
                     String verStatus = "PENDING";
 
-                    String fraudStatus = r.getDecision() != null ? r.getDecision() : "SAFE";
+                    String fraudStatus = r.getDecision() != null ? r.getDecision() : "PENDING";
 
 
 
-                    var sessionOpt = sessionRepository.findBySessionId(canonicalSid)
+                    AttendanceSessionEntity s = sessionCache.get(canonicalSid);
 
-                            .or(() -> {
+                    if (s == null && r.getSessionId() != null) {
 
-                                try {
+                        s = sessionCache.get(r.getSessionId());
 
-                                    return sessionRepository.findById(Long.parseLong(r.getSessionId()));
+                    }
 
-                                } catch (Exception e) {
-
-                                    return java.util.Optional.empty();
-
-                                }
-
-                            });
-
-                    if (sessionOpt.isPresent()) {
-
-                        var s = sessionOpt.get();
+                    if (s != null) {
 
                         subjectCode = (s.getSubjectCode() != null && !s.getSubjectCode().isBlank()) ? s.getSubjectCode() : resolveSubjectCode(s.getSubjectId(), null);
 
                         subjectName = s.getSubjectName() != null ? s.getSubjectName() : subjectCode;
+
+                        if (s.getFacultyUserId() != null) {
+
+                            facultyName = facultyNamesByUserId.get(s.getFacultyUserId());
+
+                        }
 
                         if (s.getSessionDate() != null) date = s.getSessionDate();
 
@@ -1755,11 +2257,9 @@ public class AttendanceService {
 
                     if (r.getVerificationAttemptId() != null) {
 
-                        var attemptOpt = verificationAttemptRepository.findByAttemptId(r.getVerificationAttemptId());
+                        AttendanceVerificationAttemptEntity att = attemptsById.get(r.getVerificationAttemptId());
 
-                        if (attemptOpt.isPresent()) {
-
-                            var att = attemptOpt.get();
+                        if (att != null) {
 
                             verStatus = att.getOverallStatus() != null ? att.getOverallStatus() : "PENDING";
 
@@ -1783,7 +2283,7 @@ public class AttendanceService {
 
 
 
-                    return new AttendanceRecordResponse(
+                    AttendanceRecordResponse resp = new AttendanceRecordResponse(
 
                             r.getId(),
 
@@ -1813,6 +2313,10 @@ public class AttendanceService {
 
                     );
 
+                    resp.setFacultyName(facultyName);
+
+                    return resp;
+
                 })
 
                 .collect(Collectors.toList());
@@ -1820,6 +2324,22 @@ public class AttendanceService {
     }
 
 
+
+    private Double resolveDefaultGeofenceRadiusMeters() {
+        try {
+            Optional<Map<String, Object>> settingsOpt = facultyServiceClient.getSystemSettingsInternal();
+            if (settingsOpt.isPresent()) {
+                Object raw = settingsOpt.get().get("geoFencingRadiusMeters");
+                if (raw != null) {
+                    double parsed = Double.parseDouble(String.valueOf(raw).trim());
+                    if (Double.isFinite(parsed) && parsed >= 10.0 && parsed <= 5000.0) {
+                        return parsed;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return 100.0;
+    }
 
     private String resolveSubjectCode(String subjectId, String bearerToken) {
 
@@ -1922,7 +2442,9 @@ public class AttendanceService {
 
     private AttendanceSessionResponse mapToResponse(AttendanceSessionEntity entity, String plaintextQrToken, String subjectCode, String subjectName, boolean isFacultyOwner) {
 
-        String tokenToReturn = plaintextQrToken != null ? plaintextQrToken : entity.getPlaintextQrToken();
+        String tokenToReturn = isFacultyOwner
+                ? (plaintextQrToken != null ? plaintextQrToken : entity.getPlaintextQrToken())
+                : null;
 
         String resolvedCode = (subjectCode != null && !subjectCode.isBlank())
                 ? subjectCode
@@ -1970,6 +2492,9 @@ public class AttendanceService {
 
         );
 
+        res.setLocationAccuracyMeters(entity.getLocationAccuracyMeters());
+        res.setLocationSource(entity.getLocationSource());
+
 
 
         if (entity.getQrExpiresAt() != null) {
@@ -2008,11 +2533,17 @@ public class AttendanceService {
 
     @Scheduled(fixedDelayString = "${session.expiration.check.interval.ms:5000}")
 
-    @Transactional
-
     public void autoExpireSessions() {
 
         try {
+
+            if (absentMarkingService != null) {
+
+                absentMarkingService.expireAndMarkAbsent();
+
+                return;
+
+            }
 
             ZonedDateTime nowIst = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
 

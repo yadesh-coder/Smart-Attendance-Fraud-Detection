@@ -6,7 +6,7 @@ import { Button } from '../../components/common/Button';
 import { PasswordInput } from '../../components/forms/PasswordInput';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { facultyService } from '../../services/facultyService';
+import { studentService } from '../../services/studentService';
 import { KeyRound, ShieldAlert, AlertCircle } from 'lucide-react';
 
 export const StudentChangePasswordPage = () => {
@@ -43,7 +43,11 @@ export const StudentChangePasswordPage = () => {
     setIsSubmitting(true);
 
     try {
-      await facultyService.changePassword(currentPassword, newPassword);
+      const res = await studentService.changePassword(currentPassword, newPassword);
+      if (res && res.success === false) {
+        setError(res.message || 'Failed to change password. Please check your current password.');
+        return;
+      }
 
       // Update local auth context state
       updateUser({ mustChangePassword: false });

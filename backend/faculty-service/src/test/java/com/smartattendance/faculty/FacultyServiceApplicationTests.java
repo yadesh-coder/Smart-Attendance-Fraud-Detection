@@ -285,4 +285,58 @@ class FacultyServiceApplicationTests {
                         .header("Authorization", studentToken))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void test15_FacultySubjectOwnershipCheckOnAssignedStudentEndpoint() throws Exception {
+        subjectRepository.save(new SubjectEntity("SUBJ_OWN_2", "CS205", "AI", "CSE", "B.Tech", "2025", "4", "A", 2L));
+
+        // Owning faculty (userId=2) can check assignment
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_OWN_2/assigned-students/3")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assigned", is(false)));
+
+        // Different faculty (userId=4) is rejected with 403 Forbidden
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_OWN_2/assigned-students/3")
+                        .header("Authorization", faculty2Token))
+                .andExpect(status().isForbidden());
+
+        // Admin retains cross-faculty audit access
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_OWN_2/assigned-students/3")
+                        .header("Authorization", adminToken))
+                .andExpect(status().isOk());
+
+        // Invalid subject returns 404 Not Found
+        mockMvc.perform(get("/api/faculty/subjects/by-code/SUBJ_MISSING/assigned-students/3")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void test16_AdminSubjectsAndSubjectByIdExposeSemesterAndDetails() throws Exception {
+        SubjectEntity saved = subjectRepository.save(
+                new SubjectEntity("SUBJ_ADM_1", "CS501", "Distributed Systems", "CSE", "B.Tech", "2026-2027", "5", "C", 2L));
+
+        mockMvc.perform(get("/api/admin/subjects")
+                        .header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code", is("CS501")))
+                .andExpect(jsonPath("$[0].semester", is("5")))
+                .andExpect(jsonPath("$[0].academicYear", is("2026-2027")))
+                .andExpect(jsonPath("$[0].section", is("C")))
+                .andExpect(jsonPath("$[0].assignedFacultyName", is("Faculty One")));
+
+        mockMvc.perform(get("/api/admin/subjects/" + saved.getId())
+                        .header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.semester", is("5")))
+                .andExpect(jsonPath("$.assignedFacultyName", is("Faculty One")));
+
+        mockMvc.perform(get("/api/admin/subjects")
+                        .header("Authorization", facultyToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/admin/subjects"))
+                .andExpect(status().isUnauthorized());
+    }
 }

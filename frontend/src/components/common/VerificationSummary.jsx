@@ -9,37 +9,37 @@ export const VerificationSummaryComponent = ({
   locationStatus,
   deviceStatus,
 }) => {
-  const qr = summary?.qrStatus || qrStatus || 'VERIFIED';
-  const face = summary?.faceStatus || faceStatus || 'VERIFIED';
-  const location = summary?.locationStatus || locationStatus || 'VERIFIED';
-  const device = summary?.deviceStatus || deviceStatus || 'VERIFIED';
+  const qr = summary?.qrStatus || qrStatus || 'NOT_AVAILABLE';
+  const face = summary?.faceStatus || faceStatus || 'NOT_AVAILABLE';
+  const location = summary?.locationStatus || locationStatus || 'NOT_AVAILABLE';
+  const device = summary?.deviceStatus || deviceStatus || 'NOT_AVAILABLE';
 
   const items = [
     {
       id: 'qr',
       label: 'QR Verification',
-      subtitle: 'Session QR code scan',
+      subtitle: qr !== 'NOT_AVAILABLE' ? `Signal: ${qr}` : 'Session QR code scan',
       icon: QrCode,
       status: qr,
     },
     {
       id: 'face',
       label: 'Face Verification',
-      subtitle: 'Live facial biometric liveness check',
+      subtitle: face !== 'NOT_AVAILABLE' ? `Signal: ${face}` : 'Live facial biometric check',
       icon: Camera,
       status: face,
     },
     {
       id: 'location',
       label: 'Location Verification',
-      subtitle: 'Classroom geofence match',
+      subtitle: location !== 'NOT_AVAILABLE' ? `Signal: ${location}` : 'Classroom geofence match',
       icon: MapPin,
       status: location,
     },
     {
       id: 'device',
       label: 'Device Verification',
-      subtitle: 'Registered hardware client check',
+      subtitle: device !== 'NOT_AVAILABLE' ? `Signal: ${device}` : 'Registered hardware client check',
       icon: Smartphone,
       status: device,
     },
@@ -55,7 +55,7 @@ export const VerificationSummaryComponent = ({
             className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs"
           >
             <div className="flex items-center space-x-3">
-              <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/80 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-[#191F09] text-[#D4FF00] flex items-center justify-center shrink-0">
                 <Icon className="w-4 h-4" />
               </div>
               <div>

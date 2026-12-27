@@ -3,6 +3,7 @@ package com.smartattendance.faculty.service;
 import com.smartattendance.faculty.exception.FacultyException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
@@ -16,7 +17,10 @@ public class AuthServiceClient {
     private final String authServiceUrl;
 
     public AuthServiceClient(@Value("${auth.service.url:http://localhost:8081/api/auth}") String authServiceUrl) {
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        this.restTemplate = new RestTemplate(factory);
         this.authServiceUrl = authServiceUrl;
     }
 

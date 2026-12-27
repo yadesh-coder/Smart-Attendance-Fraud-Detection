@@ -11,7 +11,7 @@ export const AnalysisLoader = ({
   if (state === 'ANALYZING') {
     return (
       <div className="p-8 text-center space-y-4">
-        <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+        <div className="w-12 h-12 rounded-full bg-[#191F09] border border-[#D4FF00]/25 text-[#D4FF00] flex items-center justify-center mx-auto">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
         <div className="space-y-1 max-w-md mx-auto">

@@ -12,6 +12,7 @@ public class CreateSessionRequest {
     private Double allowedRadiusMeters;
     private Double locationAccuracyMeters;
     private Long locationTimestamp;
+    private String locationSource;
     private Integer durationMinutes;
 
     public CreateSessionRequest() {}
@@ -38,6 +39,14 @@ public class CreateSessionRequest {
 
     public void setLocationTimestamp(Long locationTimestamp) {
         this.locationTimestamp = locationTimestamp;
+    }
+
+    public String getLocationSource() {
+        return locationSource;
+    }
+
+    public void setLocationSource(String locationSource) {
+        this.locationSource = locationSource;
     }
 
     public CreateSessionRequest(String subjectId, String subjectName, String sessionDate, String startTime, String endTime) {

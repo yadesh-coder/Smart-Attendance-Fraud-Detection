@@ -2,6 +2,12 @@ package com.smartattendance.faculty.controller;
 
 import com.smartattendance.faculty.repository.FacultyRepository;
 import com.smartattendance.faculty.repository.SubjectRepository;
+import com.smartattendance.faculty.service.AdminActivityService;
+import com.smartattendance.faculty.service.SystemSettingService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -14,20 +20,16 @@ import java.util.*;
 @PreAuthorize("hasRole('ADMIN')")
 public class AdminDashboardController {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminDashboardController.class);
+
     private final FacultyRepository facultyRepository;
     private final SubjectRepository subjectRepository;
     private final JdbcTemplate jdbcTemplate;
+    private AdminActivityService activityService;
+    private SystemSettingService systemSettingService;
 
-    private static Map<String, Object> systemSettings = new HashMap<>();
-
-    static {
-        systemSettings.put("geoFencingRadiusMeters", 50);
-        systemSettings.put("faceRecognitionThreshold", 85);
-        systemSettings.put("qrCodeValiditySeconds", 30);
-        systemSettings.put("requireDeviceVerification", true);
-        systemSettings.put("allowProxyAppeal", true);
-        systemSettings.put("notifyOnCriticalFraud", true);
-    }
+    @Value("${db.schema.prefix:}")
+    private String dbSchemaPrefix = "";
 
     public AdminDashboardController(FacultyRepository facultyRepository, SubjectRepository subjectRepository, JdbcTemplate jdbcTemplate) {
         this.facultyRepository = facultyRepository;
@@ -35,25 +37,39 @@ public class AdminDashboardController {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    @Autowired
+    public void setActivityService(AdminActivityService activityService) {
+        this.activityService = activityService;
+    }
+
+    @Autowired
+    public void setSystemSettingService(SystemSettingService systemSettingService) {
+        this.systemSettingService = systemSettingService;
+    }
+
+    private String schema(String base) {
+        String p = dbSchemaPrefix != null ? dbSchemaPrefix.replaceAll("[^a-zA-Z0-9_]", "") : "";
+        return p + base;
+    }
+
     @GetMapping("/metrics")
     public ResponseEntity<Map<String, Object>> getMetrics() {
+        org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AdminDashboardController.class);
         long facultyCount = facultyRepository.count();
         long subjectCount = subjectRepository.count();
-        long studentCount = 0;
-        long fraudCount = 0;
+        Long studentCount = null;
+        Long fraudCount = null;
 
         try {
-            Long sCnt = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_student_db.students", Long.class);
-            if (sCnt != null) studentCount = sCnt;
+            studentCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + schema("attendance_student_db") + ".students", Long.class);
         } catch (Exception e) {
-            // Ignore if schema not accessible
+            log.warn("Admin metrics: failed to query student count ({})", e.getClass().getSimpleName());
         }
 
         try {
-            Long fCnt = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_fraud_db.fraud_assessments WHERE decision IN ('SUSPICIOUS', 'REJECTED')", Long.class);
-            if (fCnt != null) fraudCount = fCnt;
+            fraudCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + schema("attendance_fraud_db") + ".fraud_assessments WHERE decision IN ('SUSPICIOUS', 'REJECTED')", Long.class);
         } catch (Exception e) {
-            // Ignore if schema not accessible
+            log.warn("Admin metrics: failed to query fraud alert count ({})", e.getClass().getSimpleName());
         }
 
         Map<String, Object> res = new HashMap<>();
@@ -66,18 +82,20 @@ public class AdminDashboardController {
     }
 
     @GetMapping("/activities")
-    public ResponseEntity<List<Map<String, Object>>> getActivities() {
-        return ResponseEntity.ok(Collections.emptyList());
+    public ResponseEntity<List<Map<String, Object>>> getActivities(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return ResponseEntity.ok(activityService.getRecentActivities(page, size));
     }
 
     @GetMapping("/fraud")
     public ResponseEntity<List<Map<String, Object>>> getFraudAlerts() {
-        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, null));
+        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, null, dbSchemaPrefix));
     }
 
     @GetMapping("/fraud/{id}")
     public ResponseEntity<Map<String, Object>> getFraudAlertById(@PathVariable String id) {
-        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, null);
+        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, null, dbSchemaPrefix);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }
@@ -86,41 +104,267 @@ public class AdminDashboardController {
 
     @GetMapping("/students")
     public ResponseEntity<List<Map<String, Object>>> getStudents() {
-        List<Map<String, Object>> list = new ArrayList<>();
+        List<Map<String, Object>> rows;
         try {
-            list = jdbcTemplate.queryForList("SELECT id, user_id AS userId, student_id AS studentId, student_id AS rollNumber, full_name AS name, full_name AS fullName, email, department, course, academic_year AS semester, section, status, enrollment_status AS enrollmentStatus FROM attendance_student_db.students ORDER BY id DESC");
-        } catch (Exception e) {
-            // Return empty list if database query unavailable
+            rows = jdbcTemplate.queryForList(
+                    "SELECT id, user_id AS userId, student_id AS studentId, student_id AS rollNumber, " +
+                    "full_name AS name, full_name AS fullName, email, phone, department, course, " +
+                    "academic_year AS semester, section, status, enrollment_status AS enrollmentStatus " +
+                    "FROM " + schema("attendance_student_db") + ".students ORDER BY id DESC"
+            );
+        } catch (Exception ex) {
+            log.warn("Unable to query student directory: {}", ex.getMessage());
+            return ResponseEntity.status(503).body(Collections.emptyList());
         }
-        return ResponseEntity.ok(list);
+        List<Map<String, Object>> normalized = normalizeStudentRows(rows);
+        enrichStudentEnrollmentFlags(normalized);
+        return ResponseEntity.ok(normalized);
+    }
+
+    @GetMapping("/students/{id}")
+    public ResponseEntity<?> getStudentById(@PathVariable String id) {
+        if (id == null || id.isBlank()) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("message", "Student ID is required."));
+        }
+        long entityId;
+        try {
+            entityId = Long.parseLong(id.trim());
+        } catch (NumberFormatException ex) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("message", "Invalid student ID format."));
+        }
+
+        List<Map<String, Object>> rows;
+        try {
+            rows = jdbcTemplate.queryForList(
+                    "SELECT id, user_id AS userId, student_id AS studentId, student_id AS rollNumber, " +
+                    "full_name AS name, full_name AS fullName, email, phone, department, course, " +
+                    "academic_year AS semester, section, status, enrollment_status AS enrollmentStatus, " +
+                    "created_at AS createdAt, updated_at AS updatedAt " +
+                    "FROM " + schema("attendance_student_db") + ".students WHERE id = ? LIMIT 1",
+                    entityId
+            );
+        } catch (Exception ex) {
+            log.warn("Unable to query student details for id={}: {}", entityId, ex.getMessage());
+            return ResponseEntity.status(503).body(Collections.singletonMap("message", "Student directory is currently unavailable."));
+        }
+
+        if (rows.isEmpty()) {
+            return ResponseEntity.status(404).body(Collections.singletonMap("message", "Student record not found for ID: " + entityId));
+        }
+
+        List<Map<String, Object>> normalized = normalizeStudentRows(rows);
+        enrichStudentEnrollmentFlags(normalized);
+        return ResponseEntity.ok(normalized.get(0));
+    }
+
+    private List<Map<String, Object>> normalizeStudentRows(List<Map<String, Object>> rawRows) {
+        List<Map<String, Object>> result = new ArrayList<>(rawRows.size());
+        for (Map<String, Object> raw : rawRows) {
+            Map<String, Object> ci = new HashMap<>();
+            for (Map.Entry<String, Object> e : raw.entrySet()) {
+                if (e.getKey() != null) {
+                    ci.put(e.getKey().toLowerCase(), e.getValue());
+                }
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", ci.get("id"));
+            m.put("userId", ci.get("userid"));
+            m.put("studentId", ci.get("studentid"));
+            m.put("rollNumber", ci.get("rollnumber"));
+            m.put("name", ci.get("name"));
+            m.put("fullName", ci.get("fullname"));
+            m.put("email", ci.get("email"));
+            m.put("phone", ci.get("phone"));
+            m.put("department", ci.get("department"));
+            m.put("course", ci.get("course"));
+            m.put("semester", ci.get("semester"));
+            m.put("section", ci.get("section"));
+            m.put("status", ci.get("status"));
+            m.put("enrollmentStatus", ci.get("enrollmentstatus"));
+            if (ci.containsKey("createdat")) m.put("createdAt", ci.get("createdat"));
+            if (ci.containsKey("updatedat")) m.put("updatedAt", ci.get("updatedat"));
+            result.add(m);
+        }
+        return result;
+    }
+
+    private Object getCI(Map<String, Object> row, String key) {
+        if (row.containsKey(key)) return row.get(key);
+        for (Map.Entry<String, Object> e : row.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Batch-resolves real face and device enrollment indicators without N+1 queries.
+     * - Face enrollment source: attendance_student_db.face_enrollments (latest row per student_id).
+     *   Active only when status is COMPLETED/REGISTERED and template_reference is non-empty.
+     * - Device enrollment source (authoritative): attendance_device_db.device_enrollments (by LOWER(student_email)).
+     *   Active only when status is COMPLETED and device_fingerprint_hash is non-empty and not RESET_PENDING_*.
+     * - Never exposes raw face embeddings or device fingerprint hashes.
+     * - Sets null + "UNAVAILABLE" status if the underlying enrollment query fails.
+     */
+    private void enrichStudentEnrollmentFlags(List<Map<String, Object>> students) {
+        if (students == null || students.isEmpty()) return;
+
+        Map<Long, String> faceStatusByStudentId = null;
+        Map<Long, Boolean> faceRegisteredByStudentId = null;
+        try {
+            List<Map<String, Object>> faceRows = jdbcTemplate.queryForList(
+                    "SELECT fe.student_id AS studentId, fe.status AS status, " +
+                    "CASE WHEN fe.template_reference IS NOT NULL AND CHAR_LENGTH(TRIM(fe.template_reference)) > 0 THEN 1 ELSE 0 END AS hasTemplate " +
+                    "FROM " + schema("attendance_student_db") + ".face_enrollments fe " +
+                    "ORDER BY fe.id ASC"
+            );
+            faceStatusByStudentId = new HashMap<>();
+            faceRegisteredByStudentId = new HashMap<>();
+            for (Map<String, Object> fr : faceRows) {
+                Object sidObj = getCI(fr, "studentId");
+                if (!(sidObj instanceof Number n)) continue;
+                long sid = n.longValue();
+                Object stObj = getCI(fr, "status");
+                String status = stObj != null ? String.valueOf(stObj).trim().toUpperCase() : "PENDING";
+                boolean hasTemplate = toBooleanFlag(getCI(fr, "hasTemplate"));
+                boolean active = ("COMPLETED".equals(status) || "REGISTERED".equals(status)) && hasTemplate;
+                faceStatusByStudentId.put(sid, status);
+                faceRegisteredByStudentId.put(sid, active);
+            }
+        } catch (Exception ex) {
+            log.warn("Face enrollment status lookup unavailable: {}", ex.getMessage());
+        }
+
+        Map<String, String> deviceStatusByEmail = null;
+        Map<String, Boolean> deviceRegisteredByEmail = null;
+        try {
+            List<Map<String, Object>> deviceRows = jdbcTemplate.queryForList(
+                    "SELECT LOWER(student_email) AS emailKey, status AS status, " +
+                    "CASE WHEN device_fingerprint_hash IS NOT NULL " +
+                    "AND CHAR_LENGTH(TRIM(device_fingerprint_hash)) > 0 " +
+                    "AND UPPER(device_fingerprint_hash) NOT LIKE 'RESET_PENDING_%' THEN 1 ELSE 0 END AS hasActiveHash " +
+                    "FROM " + schema("attendance_device_db") + ".device_enrollments " +
+                    "ORDER BY id ASC"
+            );
+            deviceStatusByEmail = new HashMap<>();
+            deviceRegisteredByEmail = new HashMap<>();
+            for (Map<String, Object> dr : deviceRows) {
+                Object emObj = getCI(dr, "emailKey");
+                if (emObj == null) continue;
+                String emailKey = String.valueOf(emObj).trim().toLowerCase();
+                Object stObj = getCI(dr, "status");
+                String status = stObj != null ? String.valueOf(stObj).trim().toUpperCase() : "PENDING";
+                boolean hasActiveHash = toBooleanFlag(getCI(dr, "hasActiveHash"));
+                boolean active = "COMPLETED".equals(status) && hasActiveHash;
+                deviceStatusByEmail.put(emailKey, status);
+                deviceRegisteredByEmail.put(emailKey, active);
+            }
+        } catch (Exception ex) {
+            log.warn("Device enrollment status lookup unavailable: {}", ex.getMessage());
+        }
+
+        for (Map<String, Object> student : students) {
+            Long sid = null;
+            Object idObj = student.get("id");
+            if (idObj instanceof Number n) {
+                sid = n.longValue();
+            } else if (idObj != null) {
+                try { sid = Long.parseLong(String.valueOf(idObj)); } catch (NumberFormatException ignored) {}
+            }
+            String emailKey = student.get("email") != null ? String.valueOf(student.get("email")).trim().toLowerCase() : "";
+
+            if (faceRegisteredByStudentId == null) {
+                student.put("faceRegistered", null);
+                student.put("faceEnrollmentStatus", "UNAVAILABLE");
+            } else {
+                boolean fReg = sid != null && Boolean.TRUE.equals(faceRegisteredByStudentId.get(sid));
+                String fStatus = sid != null ? faceStatusByStudentId.getOrDefault(sid, "PENDING") : "PENDING";
+                student.put("faceRegistered", fReg);
+                student.put("faceEnrollmentStatus", fStatus);
+            }
+
+            if (deviceRegisteredByEmail == null) {
+                student.put("deviceRegistered", null);
+                student.put("deviceEnrollmentStatus", "UNAVAILABLE");
+            } else {
+                boolean dReg = !emailKey.isEmpty() && Boolean.TRUE.equals(deviceRegisteredByEmail.get(emailKey));
+                String dStatus = !emailKey.isEmpty() ? deviceStatusByEmail.getOrDefault(emailKey, "PENDING") : "PENDING";
+                student.put("deviceRegistered", dReg);
+                student.put("deviceEnrollmentStatus", dStatus);
+            }
+        }
+    }
+
+    private boolean toBooleanFlag(Object val) {
+        if (val == null) return false;
+        if (val instanceof Boolean b) return b;
+        if (val instanceof Number n) return n.intValue() != 0;
+        return "1".equals(String.valueOf(val)) || "true".equalsIgnoreCase(String.valueOf(val));
     }
 
     @GetMapping("/subjects")
     public ResponseEntity<List<Map<String, Object>>> getSubjects() {
+        Map<Long, String> facultyNames = new HashMap<>();
+        facultyRepository.findAll().forEach(f -> {
+            if (f.getUserId() != null) {
+                facultyNames.put(f.getUserId(), f.getFullName());
+            }
+        });
+
         List<Map<String, Object>> list = new ArrayList<>();
         subjectRepository.findAll().forEach(s -> {
-            Map<String, Object> m = new HashMap<>();
-            m.put("id", String.valueOf(s.getId()));
-            m.put("code", s.getSubjectCode());
-            m.put("name", s.getSubjectName());
-            m.put("department", s.getDepartment());
-            m.put("facultyUserId", s.getFacultyUserId());
-            list.add(m);
+            list.add(mapAdminSubject(s, facultyNames.get(s.getFacultyUserId())));
         });
         return ResponseEntity.ok(list);
     }
 
+    @GetMapping("/subjects/{id}")
+    public ResponseEntity<Map<String, Object>> getSubjectById(@PathVariable String id) {
+        Optional<com.smartattendance.faculty.entity.SubjectEntity> opt = subjectRepository.findBySubjectId(id);
+        if (opt.isEmpty()) {
+            try {
+                opt = subjectRepository.findById(Long.parseLong(id));
+            } catch (NumberFormatException ignored) {}
+        }
+        if (opt.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        com.smartattendance.faculty.entity.SubjectEntity s = opt.get();
+        String facultyName = s.getFacultyUserId() != null
+                ? facultyRepository.findByUserId(s.getFacultyUserId()).map(f -> f.getFullName()).orElse(null)
+                : null;
+        return ResponseEntity.ok(mapAdminSubject(s, facultyName));
+    }
+
+    private Map<String, Object> mapAdminSubject(com.smartattendance.faculty.entity.SubjectEntity s, String facultyName) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("id", String.valueOf(s.getId()));
+        m.put("subjectId", s.getSubjectId());
+        m.put("code", s.getSubjectCode());
+        m.put("subjectCode", s.getSubjectCode());
+        m.put("name", s.getSubjectName());
+        m.put("subjectName", s.getSubjectName());
+        m.put("department", s.getDepartment());
+        m.put("course", s.getCourse());
+        m.put("academicYear", s.getAcademicYear());
+        m.put("semester", s.getSemester());
+        m.put("section", s.getSection());
+        m.put("status", s.getStatus());
+        m.put("facultyUserId", s.getFacultyUserId());
+        m.put("assignedFacultyName", facultyName != null ? facultyName : "Not Assigned");
+        return m;
+    }
+
     @GetMapping("/settings")
     public ResponseEntity<Map<String, Object>> getSettings() {
-        return ResponseEntity.ok(systemSettings);
+        return ResponseEntity.ok(systemSettingService.getSettings());
     }
 
     @PutMapping("/settings")
     public ResponseEntity<Map<String, Object>> updateSettings(@RequestBody Map<String, Object> body) {
-        if (body != null) {
-            systemSettings.putAll(body);
-        }
-        return ResponseEntity.ok(systemSettings);
+        String principal = getAuthenticatedAdminPrincipal();
+        return ResponseEntity.ok(systemSettingService.updateSettings(body, principal));
     }
 
     @GetMapping("/profile")
@@ -129,7 +373,7 @@ public class AdminDashboardController {
         Map<String, Object> profile = new HashMap<>();
         try {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT id, name, email, role, account_status AS accountStatus FROM attendance_auth_db.users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+                    "SELECT id, name, email, role, account_status AS accountStatus FROM " + schema("attendance_auth_db") + ".users WHERE LOWER(email) = LOWER(?) LIMIT 1",
                     principal
             );
             if (!rows.isEmpty()) {
@@ -158,9 +402,17 @@ public class AdminDashboardController {
         if (newName != null && !newName.isBlank() && !principal.isBlank()) {
             try {
                 jdbcTemplate.update(
-                        "UPDATE attendance_auth_db.users SET name = ?, updated_at = NOW() WHERE LOWER(email) = LOWER(?) AND role = 'ADMIN'",
+                        "UPDATE " + schema("attendance_auth_db") + ".users SET name = ?, updated_at = NOW() WHERE LOWER(email) = LOWER(?) AND role = 'ADMIN'",
                         newName, principal
                 );
+                if (activityService != null) {
+                    activityService.recordCurrentActorActivity(
+                            "ADMIN_PROFILE_UPDATED",
+                            "ADMIN_PROFILE",
+                            principal,
+                            "Updated administrator display name to '" + newName + "'."
+                    );
+                }
             } catch (Exception ignored) {}
         }
         return getProfile();
@@ -195,6 +447,14 @@ public class AdminDashboardController {
         try {
             jdbcTemplate.update("INSERT INTO departments (name, code) VALUES (?, ?)", name, code);
             Long id = jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            if (activityService != null) {
+                activityService.recordCurrentActorActivity(
+                        "DEPARTMENT_CREATED",
+                        "DEPARTMENT",
+                        id != null ? String.valueOf(id) : code,
+                        "Created department '" + name + "' (" + code + ")."
+                );
+            }
             Map<String, Object> res = new HashMap<>();
             res.put("id", id);
             res.put("name", name);
@@ -226,7 +486,7 @@ public class AdminDashboardController {
         } catch (Exception ignored) {}
 
         try {
-            Long c = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM attendance_student_db.students WHERE LOWER(department) = LOWER(?)", Long.class, deptName);
+            Long c = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + schema("attendance_student_db") + ".students WHERE LOWER(department) = LOWER(?)", Long.class, deptName);
             if (c != null) stuCount = c;
         } catch (Exception ignored) {}
 
@@ -236,25 +496,18 @@ public class AdminDashboardController {
         }
 
         jdbcTemplate.update("DELETE FROM departments WHERE id = ?", id);
+        if (activityService != null) {
+            activityService.recordCurrentActorActivity(
+                    "DEPARTMENT_DELETED",
+                    "DEPARTMENT",
+                    String.valueOf(id),
+                    "Removed department '" + deptName + "'."
+            );
+        }
         return ResponseEntity.ok(Collections.singletonMap("message", "Department successfully removed."));
     }
 
     private void ensureDepartmentsTableExists() {
-        try {
-            jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS departments (" +
-                    "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
-                    "name VARCHAR(150) NOT NULL UNIQUE, " +
-                    "code VARCHAR(50) NOT NULL UNIQUE, " +
-                    "created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
-            Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM departments", Long.class);
-            if (count != null && count == 0) {
-                jdbcTemplate.execute("INSERT INTO departments (name, code) VALUES " +
-                        "('Computer Science & Engineering', 'CSE'), " +
-                        "('Information Technology', 'IT'), " +
-                        "('Electrical & Electronics', 'EEE'), " +
-                        "('Electronics & Communication', 'ECE'), " +
-                        "('Mechanical Engineering', 'ME')");
-            }
-        } catch (Exception ignored) {}
+        // Departments schema is provisioned via database initialization/migration; no runtime DDL executed per request.
     }
 }

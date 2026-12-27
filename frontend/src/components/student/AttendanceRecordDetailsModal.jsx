@@ -15,7 +15,7 @@ export const AttendanceRecordDetailsModal = ({
         {/* Header */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center space-x-2">
-            <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <BookOpen className="w-5 h-5 text-[#D4FF00]" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Attendance Record Details
             </h3>

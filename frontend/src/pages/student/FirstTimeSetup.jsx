@@ -35,7 +35,8 @@ export const FirstTimeSetup = () => {
   const [enrollmentCompleted, setEnrollmentCompleted] = useState(false);
 
   // Step 1 State
-  const [infoLoading, setInfoLoading] = useState(false);
+  const [studentProfile, setStudentProfile] = useState(null);
+  const [infoLoading, setInfoLoading] = useState(true);
   const [infoError, setInfoError] = useState(null);
 
   // Step 2 Face State
@@ -59,27 +60,59 @@ export const FirstTimeSetup = () => {
 
   // --- STEP 1: Personal Details Handlers ---
   const handleConfirmPersonalDetails = () => {
-    if (!user) {
-      setInfoError('Unable to load student information.');
+    if (!user || !studentProfile) {
+      setInfoError('Unable to load student academic information from the backend.');
       return;
     }
     setPersonalDetailsCompleted(true);
     setCurrentStep(2);
   };
 
-  // Fetch initial enrollment status from backend on mount
+  // Fetch initial enrollment status and student profile from backend on mount
   useEffect(() => {
-    studentService.getEnrollmentStatus().then((status) => {
-      if (status) {
-        setPersonalDetailsCompleted(status.personalDetailsCompleted ?? (status).personalDetailsConfirmed ?? false);
-        setFaceEnrollmentCompleted(status.faceEnrollmentCompleted ?? ((status).faceStatus === 'COMPLETED'));
-        setDeviceRegistrationCompleted(status.deviceRegistrationCompleted ?? ((status).deviceStatus === 'COMPLETED'));
-        if (status.enrollmentCompleted) {
-          setEnrollmentCompleted(true);
-          updateUser({ isFirstTimeSetupComplete: true });
+    let isMounted = true;
+
+    const loadSetupData = async () => {
+      setInfoLoading(true);
+      setInfoError(null);
+      try {
+        const [status, profileData] = await Promise.all([
+          studentService.getEnrollmentStatus(),
+          studentService.getStudentProfile(),
+        ]);
+
+        if (!isMounted) return;
+
+        if (!profileData) {
+          setInfoError('Unable to load student academic record from the backend.');
+        } else {
+          setStudentProfile(profileData);
+        }
+
+        if (status) {
+          setPersonalDetailsCompleted(status.personalDetailsCompleted ?? status.personalDetailsConfirmed ?? false);
+          setFaceEnrollmentCompleted(status.faceEnrollmentCompleted ?? (status.faceStatus === 'COMPLETED'));
+          setDeviceRegistrationCompleted(status.deviceRegistrationCompleted ?? (status.deviceStatus === 'COMPLETED'));
+          if (status.enrollmentCompleted) {
+            setEnrollmentCompleted(true);
+            updateUser({ isFirstTimeSetupComplete: true });
+          }
+        }
+      } catch (err) {
+        if (isMounted) {
+          setInfoError(err?.message || 'Failed to load student enrollment data from backend.');
+        }
+      } finally {
+        if (isMounted) {
+          setInfoLoading(false);
         }
       }
-    }).catch(() => {});
+    };
+
+    loadSetupData();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // --- STEP 2: Face Enrollment Handlers ---
@@ -266,12 +299,12 @@ export const FirstTimeSetup = () => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setInfoError(null)}
+                onClick={() => window.location.reload()}
               >
                 Try Again
               </Button>
             </div>
-          ) : !user ? (
+          ) : infoLoading || !user || !studentProfile ? (
             <div className="py-12 text-center text-xs text-slate-400">
               Loading student information...
             </div>
@@ -284,7 +317,7 @@ export const FirstTimeSetup = () => {
                   </label>
                   <div className="flex items-center space-x-2 px-3 py-2.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 font-mono font-bold">
                     <Lock className="w-3.5 h-3.5" />
-                    <span>STU-2026-089</span>
+                    <span>{studentProfile.rollNumber || 'Not Available'}</span>
                   </div>
                 </div>
 
@@ -294,7 +327,7 @@ export const FirstTimeSetup = () => {
                   </label>
                   <input
                     type="text"
-                    value={user.name || 'Student Name'}
+                    value={studentProfile.name || user.name || 'Not Available'}
                     disabled
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold cursor-not-allowed"
                   />
@@ -307,7 +340,7 @@ export const FirstTimeSetup = () => {
                 </label>
                 <input
                   type="email"
-                  value={user.email || 'student@university.edu'}
+                  value={studentProfile.email || user.email || 'Not Available'}
                   disabled
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium cursor-not-allowed"
                 />
@@ -319,17 +352,17 @@ export const FirstTimeSetup = () => {
                     Department
                   </label>
                   <div className="px-3 py-2 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-semibold flex items-center justify-between">
-                    <span>{user.department || 'Computer Science'}</span>
+                    <span>{studentProfile.department || user.department || 'Not Available'}</span>
                     <Lock className="w-3 h-3 text-slate-400" />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    Year
+                    Year & Semester
                   </label>
                   <div className="px-3 py-2 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-semibold flex items-center justify-between">
-                    <span>Year 3</span>
+                    <span>{studentProfile.semester ? `Semester ${studentProfile.semester}` : 'Not Available'}</span>
                     <Lock className="w-3 h-3 text-slate-400" />
                   </div>
                 </div>
@@ -339,7 +372,7 @@ export const FirstTimeSetup = () => {
                     Section
                   </label>
                   <div className="px-3 py-2 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-semibold flex items-center justify-between">
-                    <span>Section A</span>
+                    <span>{studentProfile.section ? `Section ${studentProfile.section}` : 'Not Available'}</span>
                     <Lock className="w-3 h-3 text-slate-400" />
                   </div>
                 </div>
@@ -522,7 +555,7 @@ export const FirstTimeSetup = () => {
       {currentStep === 3 && (
         <Card title="Step 3 — Device Registration" subtitle="Associate your current device with your account for attendance security">
           <div className="p-6 text-center space-y-6">
-            <div className="w-16 h-16 rounded-full bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-600 dark:text-sky-400 flex items-center justify-center mx-auto">
+            <div className="w-16 h-16 rounded-full bg-[#191F09] border border-[#D4FF00]/25 text-[#D4FF00] flex items-center justify-center mx-auto">
               {deviceState === 'REGISTERING' ? (
                 <RefreshCw className="w-8 h-8 animate-spin" />
               ) : deviceState === 'REGISTERED' ? (

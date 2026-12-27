@@ -11,6 +11,7 @@ import com.smartattendance.auth.entity.Role;
 import com.smartattendance.auth.entity.UserEntity;
 import com.smartattendance.auth.exception.AuthException;
 import com.smartattendance.auth.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -25,11 +26,19 @@ public class AuthService {
     private final JwtTokenProvider tokenProvider;
     private final JdbcTemplate jdbcTemplate;
 
+    @Value("${db.schema.prefix:}")
+    private String dbSchemaPrefix = "";
+
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenProvider tokenProvider, JdbcTemplate jdbcTemplate) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    private String schema(String base) {
+        String p = dbSchemaPrefix != null ? dbSchemaPrefix.replaceAll("[^a-zA-Z0-9_]", "") : "";
+        return p + base;
     }
 
     private boolean isSetupCompleteForUser(UserEntity user) {
@@ -38,7 +47,7 @@ public class AuthService {
         }
         try {
             String status = jdbcTemplate.queryForObject(
-                    "SELECT enrollment_status FROM attendance_student_db.students WHERE LOWER(email) = LOWER(?)",
+                    "SELECT enrollment_status FROM " + schema("attendance_student_db") + ".students WHERE LOWER(email) = LOWER(?)",
                     String.class,
                     user.getEmail()
             );
@@ -48,6 +57,22 @@ public class AuthService {
         }
     }
 
+    private static final java.util.regex.Pattern COLLEGE_EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[a-z0-9._%+-]+@college\\.edu$");
+    private static final String COLLEGE_EMAIL_ERROR =
+            "Only college email addresses ending in @college.edu are allowed.";
+
+    private String normalizeAndValidateCollegeEmail(String rawEmail) {
+        if (rawEmail == null || rawEmail.isBlank()) {
+            throw new AuthException("College email address is required.", HttpStatus.BAD_REQUEST);
+        }
+        String normalized = rawEmail.trim().toLowerCase();
+        if (!COLLEGE_EMAIL_PATTERN.matcher(normalized).matches()) {
+            throw new AuthException(COLLEGE_EMAIL_ERROR, HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
+    }
+
     @Transactional(readOnly = true)
     public LoginResponse login(LoginRequest request) {
         String rawIdentifier = (request.getEmail() != null && !request.getEmail().isBlank())
@@ -55,14 +80,14 @@ public class AuthService {
                 : request.getUsername();
 
         if (rawIdentifier == null || rawIdentifier.isBlank()) {
-            throw new AuthException("Username or email is required.", HttpStatus.BAD_REQUEST);
+            throw new AuthException("College email address is required.", HttpStatus.BAD_REQUEST);
         }
 
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new AuthException("Password is required.", HttpStatus.BAD_REQUEST);
         }
 
-        String email = rawIdentifier.trim().toLowerCase();
+        String email = normalizeAndValidateCollegeEmail(rawIdentifier);
 
         UserEntity user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new AuthException("Invalid username/email or password.", HttpStatus.UNAUTHORIZED));
@@ -135,13 +160,13 @@ public class AuthService {
         try {
             if (user.getRole() == Role.FACULTY) {
                 return jdbcTemplate.queryForObject(
-                        "SELECT department FROM attendance_faculty_db.faculty WHERE LOWER(email) = LOWER(?)",
+                        "SELECT department FROM " + schema("attendance_faculty_db") + ".faculty WHERE LOWER(email) = LOWER(?)",
                         String.class,
                         user.getEmail()
                 );
             } else if (user.getRole() == Role.STUDENT) {
                 return jdbcTemplate.queryForObject(
-                        "SELECT department FROM attendance_student_db.students WHERE LOWER(email) = LOWER(?)",
+                        "SELECT department FROM " + schema("attendance_student_db") + ".students WHERE LOWER(email) = LOWER(?)",
                         String.class,
                         user.getEmail()
                 );
@@ -161,7 +186,7 @@ public class AuthService {
             throw new AuthException("Password is required.", HttpStatus.BAD_REQUEST);
         }
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = normalizeAndValidateCollegeEmail(request.getEmail());
 
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new AuthException("An account with this email already exists.", HttpStatus.CONFLICT);
@@ -245,7 +270,7 @@ public class AuthService {
     @Transactional
     public void updateUserProfile(String email, String name, String callerEmail, boolean callerIsAdmin, boolean callerIsFaculty) {
         if (email == null || email.isBlank() || name == null || name.isBlank()) return;
-        String targetEmail = email.trim().toLowerCase();
+        String targetEmail = normalizeAndValidateCollegeEmail(email);
         boolean isSelf = callerEmail != null && callerEmail.trim().equalsIgnoreCase(targetEmail);
         userRepository.findByEmailIgnoreCase(targetEmail).ifPresent(user -> {
             if (!callerIsAdmin && !isSelf) {

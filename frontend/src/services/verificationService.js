@@ -3,12 +3,20 @@ import { apiClient } from './apiClient';
 export const verificationService = {
   async verifyQR(sessionId, qrData) {
     try {
-      const res = await apiClient.post('/api/student/attendance/verify-qr', { qrToken: qrData, sessionId });
+      const payload = { qrToken: qrData };
+      if (sessionId && sessionId !== 'live-session-id') {
+        payload.sessionId = sessionId;
+      }
+      const res = await apiClient.post('/api/student/attendance/verify-qr', payload);
+      const isValid = res.qrStatus === 'QR_VALID';
+      if (isValid) {
+        apiClient.invalidateCache(['/api/student/attendance/history']);
+      }
       return {
-        isValid: res.qrStatus === 'QR_VALID',
+        isValid,
         sessionId: res.sessionId || sessionId,
-        statusMessage: 'QR Code Validated Successfully',
-        status: 'VERIFIED',
+        statusMessage: isValid ? 'QR Code Validated Successfully' : (res.message || 'Invalid attendance QR.'),
+        status: isValid ? 'VERIFIED' : 'FAILED',
         verificationAttemptId: res.verificationAttemptId || res.attemptId,
         faceStatus: res.faceStatus || 'NOT_AVAILABLE',
         locationStatus: res.locationStatus || 'NOT_AVAILABLE',
@@ -26,14 +34,19 @@ export const verificationService = {
     }
   },
 
-  async verifyCode(attendanceCode) {
+  async verifyCode(attendanceCode, sessionId) {
     try {
-      const res = await apiClient.post('/api/student/attendance/verify-code', { attendanceCode });
+      const payload = { attendanceCode };
+      if (sessionId && sessionId !== 'live-session-id') {
+        payload.sessionId = sessionId;
+      }
+      const res = await apiClient.post('/api/student/attendance/verify-code', payload);
+      const isValid = res.qrStatus === 'QR_VALID';
       return {
-        isValid: res.qrStatus === 'QR_VALID',
+        isValid,
         sessionId: res.sessionId,
-        statusMessage: 'Attendance Code Verified Successfully',
-        status: 'VERIFIED',
+        statusMessage: isValid ? 'Attendance Code Verified Successfully' : (res.message || 'Invalid or expired attendance code.'),
+        status: isValid ? 'VERIFIED' : 'FAILED',
         verificationAttemptId: res.verificationAttemptId || res.attemptId,
         faceStatus: res.faceStatus || 'NOT_AVAILABLE',
         locationStatus: res.locationStatus || 'NOT_AVAILABLE',
@@ -67,7 +80,7 @@ export const verificationService = {
         isMatch: isMatch,
         status: isMatch ? 'VERIFIED' : (statusStr === 'FACE_ENROLLMENT_REQUIRED' || statusStr === 'SERVICE_UNAVAILABLE' ? 'NOT_AVAILABLE' : 'FAILED'),
         rawStatus: statusStr,
-        confidenceScore: typeof res.similarity === 'number' ? res.similarity : (isMatch ? 1.0 : 0.0),
+        confidenceScore: typeof res.similarity === 'number' ? res.similarity : null,
         statusMessage: res.message || (isMatch ? 'Face biometric frame verified successfully.' : 'Face verification failed.'),
       };
     } catch (err) {
@@ -103,18 +116,28 @@ export const verificationService = {
       const isVerified = res.verified === true || res.status === 'LOCATION_VALID';
       return {
         isWithinRange: isVerified,
-        status: isVerified ? 'VERIFIED' : 'FAILED',
+        status: isVerified ? 'VERIFIED' : (res.retryable ? 'UNCERTAIN' : 'FAILED'),
         rawStatus: res.status || (isVerified ? 'LOCATION_VALID' : 'LOCATION_OUTSIDE_RADIUS'),
-        distanceMeters: res.distanceMeters,
+        distanceMeters: res.distanceMeters ?? null,
+        allowedRadiusMeters: res.allowedRadiusMeters ?? null,
+        accuracyMeters: res.accuracyMeters ?? accuracyMeters ?? null,
+        referenceAccuracyMeters: res.referenceAccuracyMeters ?? null,
+        locationQuality: res.locationQuality || null,
+        retryable: Boolean(res.retryable),
+        errorCode: res.errorCode || null,
         statusMessage: res.message || (isVerified ? 'Location verified within session attendance area.' : 'Location verification failed.'),
       };
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Location verification service error.';
+      const status = err?.status || err?.response?.status || null;
+      const isUnavailable = status === 0 || status >= 500 || msg.toLowerCase().includes('unavailable') || msg.toLowerCase().includes('timed out');
       return {
         isWithinRange: false,
-        status: 'FAILED',
-        rawStatus: err?.response?.data?.status || 'LOCATION_INVALID',
-        statusMessage: msg,
+        status: isUnavailable ? 'SERVICE_UNAVAILABLE' : 'FAILED',
+        rawStatus: err?.response?.data?.status || (isUnavailable ? 'SERVICE_UNAVAILABLE' : 'LOCATION_INVALID'),
+        retryable: isUnavailable,
+        errorCode: isUnavailable ? 'SERVICE_UNAVAILABLE' : 'SERVICE_ERROR',
+        statusMessage: isUnavailable ? 'Location verification service is temporarily unavailable. Please try again.' : msg,
       };
     }
   },
@@ -181,7 +204,7 @@ export const verificationService = {
       const studentUserId = profile.userId || profile.id;
 
       // 2. Request server-authoritative evaluation (never send client-side face/device/location statuses)
-      const updateRes = await apiClient.put('/api/student/attendance/location-status', {
+      const updateRes = await apiClient.post('/api/student/attendance/evaluate', {
         sessionId: sessionId,
         attemptId: stepData.attemptId || undefined,
         studentUserId: studentUserId,
@@ -193,25 +216,17 @@ export const verificationService = {
       const rawDevice = updateRes.deviceStatus || 'NOT_AVAILABLE';
       const rawLocation = updateRes.locationStatus || 'NOT_AVAILABLE';
 
-      // 3. Evaluate Fraud Service Assessment
+      // 3. Retrieve authoritative fraud assessment (ML scoring runs in backend Fraud Service)
       let fraudAssessment = null;
       if (attemptId) {
         fraudAssessment = await this.getFraudAssessmentByAttempt(attemptId);
       }
 
-      // 4. Invoke ML Service Feature Generation & IsolationForest Inference
-      let mlData = null;
-      if (attemptId) {
-        try {
-          mlData = await apiClient.post('/api/ml/features/generate', { attemptId });
-        } catch (e) {
-          console.warn('ML Service feature generation skipped or pending:', e);
-        }
-      }
-
       const decision = fraudAssessment?.decision || updateRes.overallStatus || 'PENDING';
       const riskLevel = fraudAssessment?.riskLevel || (decision === 'SAFE' ? 'LOW' : decision === 'SUSPICIOUS' ? 'HIGH' : decision === 'REJECTED' ? 'CRITICAL' : 'MEDIUM');
-      const attendanceStatus = decision === 'SAFE' ? 'PRESENT' : decision === 'SUSPICIOUS' ? 'PENDING_REVIEW' : decision === 'REJECTED' ? 'REJECTED' : 'PENDING';
+      const attendanceStatus = decision === 'SAFE' ? 'PRESENT' : decision === 'SUSPICIOUS' ? 'SUSPICIOUS' : decision === 'REJECTED' ? 'REJECTED' : 'PENDING';
+      const mlAnomalyScore = fraudAssessment?.mlAnomalyScore ?? updateRes.mlAnomalyScore ?? null;
+      const mlAnomalyLabel = fraudAssessment?.mlAnomalyLabel ?? updateRes.mlAnomalyLabel ?? null;
 
       return {
         attemptId: attemptId,
@@ -226,8 +241,8 @@ export const verificationService = {
         rawFaceStatus: rawFace,
         rawDeviceStatus: rawDevice,
         rawLocationStatus: rawLocation,
-        mlAnomalyScore: mlData?.anomaly_score ?? null,
-        mlAnomalyLabel: mlData?.anomaly_label ?? null,
+        mlAnomalyScore: mlAnomalyScore,
+        mlAnomalyLabel: mlAnomalyLabel,
         failedStep: decision === 'REJECTED' ? (rawFace !== 'FACE_MATCH' ? 'FACE' : rawLocation !== 'LOCATION_VALID' ? 'LOCATION' : rawDevice !== 'DEVICE_RECOGNIZED' && rawDevice !== 'DEVICE_VALID' ? 'DEVICE' : 'QR') : null,
         verificationSummary: {
           qrStatus: rawQr === 'QR_VALID' ? 'VERIFIED' : 'FAILED',
@@ -238,30 +253,17 @@ export const verificationService = {
         message: decision === 'SAFE'
           ? 'Multi-factor verification complete. Attendance recorded as PRESENT.'
           : decision === 'SUSPICIOUS'
-          ? 'Attendance flagged for review due to new device or signal warning.'
+          ? 'Attendance flagged as SUSPICIOUS for faculty review.'
           : decision === 'PENDING'
           ? 'Attendance verification is incomplete and remains PENDING.'
           : 'Attendance verification REJECTED by fraud security engine.',
       };
     } catch (err) {
       console.error('Final decision evaluation error:', err);
-      return {
-        status: 'REJECTED',
-        overallStatus: 'REJECTED',
-        finalAttendanceStatus: 'REJECTED',
-        attendanceStatus: 'REJECTED',
-        fraudStatus: 'REJECTED',
-        riskLevel: 'CRITICAL',
-        riskScore: 99,
-        failedStep: 'LOCATION',
-        verificationSummary: {
-          qrStatus: 'VERIFIED',
-          faceStatus: 'FAILED',
-          locationStatus: 'FAILED',
-          deviceStatus: 'FAILED',
-        },
-        message: err?.response?.data?.message || err?.message || 'Attendance analysis failed on backend.',
-      };
+      const message = err?.response?.data?.message || err?.message || 'Attendance analysis failed on backend. Please retry.';
+      const wrapped = new Error(message);
+      wrapped.status = err?.status || err?.response?.status || null;
+      throw wrapped;
     }
   },
 };

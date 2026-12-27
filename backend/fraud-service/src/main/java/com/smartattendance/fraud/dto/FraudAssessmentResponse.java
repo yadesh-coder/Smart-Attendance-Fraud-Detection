@@ -15,6 +15,8 @@ public class FraudAssessmentResponse {
     private String riskLevel;
     private String decision;
     private List<TriggeredRuleDto> triggeredRules;
+    private Double mlAnomalyScore;
+    private String mlAnomalyLabel;
     private LocalDateTime createdAt;
 
     public FraudAssessmentResponse() {
@@ -131,5 +133,21 @@ public class FraudAssessmentResponse {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Double getMlAnomalyScore() {
+        return mlAnomalyScore;
+    }
+
+    public void setMlAnomalyScore(Double mlAnomalyScore) {
+        this.mlAnomalyScore = mlAnomalyScore;
+    }
+
+    public String getMlAnomalyLabel() {
+        return mlAnomalyLabel;
+    }
+
+    public void setMlAnomalyLabel(String mlAnomalyLabel) {
+        this.mlAnomalyLabel = mlAnomalyLabel;
     }
 }

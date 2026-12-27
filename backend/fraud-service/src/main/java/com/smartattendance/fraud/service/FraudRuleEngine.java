@@ -93,19 +93,31 @@ public class FraudRuleEngine {
             ));
         }
 
-        // R4: Location Out of Bounds / Invalid / Stale / Uncertain
+        // R4: Confirmed Location Out of Bounds / Invalid / Spoofed (CRITICAL -> REJECTED)
         if (locationStatus != null && ("OUT_OF_BOUNDS".equalsIgnoreCase(locationStatus)
                 || "LOCATION_OUT_OF_BOUNDS".equalsIgnoreCase(locationStatus)
                 || "LOCATION_OUTSIDE_RADIUS".equalsIgnoreCase(locationStatus)
                 || "LOCATION_INVALID".equalsIgnoreCase(locationStatus)
-                || "LOCATION_SPOOFED".equalsIgnoreCase(locationStatus)
-                || "LOCATION_STALE".equalsIgnoreCase(locationStatus)
-                || "LOCATION_UNCERTAIN".equalsIgnoreCase(locationStatus)
-                || "SESSION_LOCATION_UNAVAILABLE".equalsIgnoreCase(locationStatus))) {
+                || "LOCATION_SPOOFED".equalsIgnoreCase(locationStatus))) {
             rules.add(new TriggeredRuleDto(
                     "R4_LOCATION_OUT_OF_BOUNDS",
-                    "Geolocation verification failed: Location outside attendance bounds, stale, or invalid.",
+                    "Geolocation verification failed: Location outside attendance bounds or invalid.",
                     "CRITICAL"
+            ));
+        }
+
+        // Retryable location uncertainty / staleness / missing reference keeps pipeline PENDING (never PRESENT or irreversible fraud rejection)
+        boolean isRetryableLocation = locationStatus != null && (
+                "LOCATION_UNCERTAIN".equalsIgnoreCase(locationStatus)
+                || "LOCATION_STALE".equalsIgnoreCase(locationStatus)
+                || "SESSION_LOCATION_UNAVAILABLE".equalsIgnoreCase(locationStatus)
+        );
+        if (isRetryableLocation) {
+            isIncomplete = true;
+            rules.add(new TriggeredRuleDto(
+                    "R4_LOCATION_UNCERTAIN_RETRYABLE",
+                    "Geolocation could not be reliably verified due to low accuracy, stale timestamp, or unavailable session reference. Retry required.",
+                    "INFO"
             ));
         }
 

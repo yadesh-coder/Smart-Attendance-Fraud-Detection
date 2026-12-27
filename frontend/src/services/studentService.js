@@ -1,30 +1,31 @@
 import { apiClient } from './apiClient';
 
 export const studentService = {
-  async getStudentProfile() {
-    try {
-      const s = await apiClient.get('/api/student/profile');
-      if (!s) return null;
-      const isFaceDone = s.faceRegistered === true || s.faceEnrollmentStatus === 'COMPLETED' || s.faceEnrollmentStatus === 'REGISTERED';
-      const isDeviceDone = s.deviceRegistered === true || s.deviceEnrollmentStatus === 'COMPLETED' || s.deviceEnrollmentStatus === 'REGISTERED';
-      return {
-        id: String(s.id),
-        rollNumber: s.studentId || s.rollNumber || '',
-        name: s.fullName || s.name || '',
-        email: s.email || '',
-        department: s.department || '',
-        semester: Number(s.year || s.semester || 1),
-        section: s.section || '',
-        status: s.status || 'ACTIVE',
-        enrollmentStatus: s.enrollmentStatus || 'PENDING',
-        faceEnrollmentStatus: s.faceEnrollmentStatus || 'PENDING',
-        deviceEnrollmentStatus: s.deviceEnrollmentStatus || 'PENDING',
-        faceRegistered: isFaceDone,
-        deviceRegistered: isDeviceDone,
-      };
-    } catch {
-      return null;
-    }
+  async getStudentProfile(options = {}) {
+    const s = await apiClient.getCached('/api/student/profile', {
+      staleTimeMs: apiClient.CACHE_TTL.PROFILE,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    });
+    if (!s) return null;
+    const isFaceDone = s.faceRegistered === true || s.faceEnrollmentStatus === 'COMPLETED' || s.faceEnrollmentStatus === 'REGISTERED';
+    const isDeviceDone = s.deviceRegistered === true || s.deviceEnrollmentStatus === 'COMPLETED' || s.deviceEnrollmentStatus === 'REGISTERED';
+    const rawSemester = s.semester ?? s.year ?? '';
+    return {
+      id: String(s.id),
+      rollNumber: s.studentId || s.rollNumber || '',
+      name: s.fullName || s.name || '',
+      email: s.email || '',
+      department: s.department || '',
+      semester: rawSemester !== '' ? String(rawSemester) : '',
+      section: s.section || '',
+      status: s.status || 'ACTIVE',
+      enrollmentStatus: s.enrollmentStatus || 'PENDING',
+      faceEnrollmentStatus: s.faceEnrollmentStatus || 'PENDING',
+      deviceEnrollmentStatus: s.deviceEnrollmentStatus || 'PENDING',
+      faceRegistered: isFaceDone,
+      deviceRegistered: isDeviceDone,
+    };
   },
 
   async getStudentAttendanceSummary() {
@@ -49,50 +50,83 @@ export const studentService = {
     }
   },
 
-  async getStudentLiveSessions() {
+  async getStudentLiveSessions(options = {}) {
+    const { throwOnError = false, signal } = options;
     try {
-      const list = await apiClient.get('/api/student/attendance/live-sessions');
+      const list = await apiClient.get('/api/student/attendance/live-sessions', undefined, signal ? { signal } : undefined);
       return (list || []).map(s => ({
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         date: s.sessionDate || '',
+        sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
+        startAt: s.startAt || undefined,
+        endAt: s.endAt || undefined,
+        allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
         status: s.status || 'LIVE',
         qrData: s.qrToken || '',
         qrExpiresAt: s.qrExpiresAt || undefined,
         createdAt: s.createdAt || '',
       }));
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || throwOnError) {
+        throw err;
+      }
       return [];
     }
   },
 
-  async getStudentAttendanceHistory() {
+  async getStudentAttendanceHistory(options = {}) {
+    const { throwOnError = false, signal, forceRefresh = false } = options;
     try {
-      const list = await apiClient.get('/api/student/attendance/history');
-      return (list || []).map(r => ({
-        id: String(r.id),
-        sessionId: r.sessionId || '',
-        studentId: String(r.studentUserId || ''),
-        studentName: '',
-        rollNumber: '',
-        subjectCode: r.subjectCode || r.sessionId || '',
-        subjectName: r.subjectName || r.subjectCode || 'Class Session',
-        date: r.date || (r.markedAt ? r.markedAt.split('T')[0] : ''),
-        time: r.time || (r.markedAt ? r.markedAt.split('T')[1]?.substring(0, 5) : ''),
-        timestamp: r.markedAt || '',
-        status: (r.attendanceStatus) || 'PENDING',
-        attendanceStatus: (r.attendanceStatus) || 'PENDING',
-        verificationStatus: (r.verificationStatus) || (r.attendanceStatus === 'PRESENT' ? 'VERIFIED' : 'PENDING'),
-        fraudStatus: (r.fraudStatus) || (r.decision) || 'SAFE',
-        verificationMethod: 'QR_CODE',
-        fraudScore: null,
-        decision: (r.decision) || 'PENDING',
-      }));
-    } catch {
+      const list = await apiClient.getCached('/api/student/attendance/history', {
+        staleTimeMs: apiClient.CACHE_TTL.HISTORY,
+        forceRefresh,
+        signal,
+      });
+      return (list || []).map(r => {
+        const attendanceStatus = r.attendanceStatus || 'PENDING';
+        const attemptId = r.verificationAttemptId || null;
+        const explicitVerif = r.verificationStatus && !['NOT_AVAILABLE', 'PENDING'].includes(String(r.verificationStatus).toUpperCase())
+          ? r.verificationStatus
+          : null;
+        let verificationStatus = r.verificationStatus || 'PENDING';
+        if (explicitVerif) {
+          verificationStatus = explicitVerif;
+        } else if (attendanceStatus.toUpperCase() === 'ABSENT' && !attemptId) {
+          verificationStatus = 'NOT_ATTEMPTED';
+        } else if (attendanceStatus.toUpperCase() === 'PRESENT') {
+          verificationStatus = 'VERIFIED';
+        }
+        return {
+          id: String(r.id),
+          sessionId: r.sessionId || '',
+          verificationAttemptId: attemptId,
+          studentId: String(r.studentUserId || ''),
+          studentName: '',
+          rollNumber: '',
+          subjectCode: r.subjectCode || r.sessionId || '',
+          subjectName: r.subjectName || r.subjectCode || 'Class Session',
+          facultyName: r.facultyName || null,
+          date: r.date || (r.markedAt ? r.markedAt.split('T')[0] : ''),
+          time: r.time || (r.markedAt ? r.markedAt.split('T')[1]?.substring(0, 5) : ''),
+          timestamp: r.markedAt || '',
+          status: attendanceStatus,
+          attendanceStatus,
+          verificationStatus,
+          fraudStatus: r.fraudStatus || r.decision || (attendanceStatus.toUpperCase() === 'ABSENT' ? 'ABSENT' : 'PENDING'),
+          verificationMethod: attemptId ? 'QR_CODE' : 'NONE',
+          fraudScore: null,
+          decision: r.decision || 'PENDING',
+        };
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError' || throwOnError) {
+        throw err;
+      }
       return [];
     }
   },
@@ -115,29 +149,21 @@ export const studentService = {
     return apiClient.post('/api/student/enrollment/start');
   },
 
-  async getEnrollmentStatus() {
-    try {
-      const res = await apiClient.get('/api/student/enrollment/status');
-      return {
-        personalDetailsCompleted: !!res.personalDetailsConfirmed,
-        faceEnrollmentCompleted: res.faceEnrollmentStatus === 'COMPLETED',
-        deviceRegistrationCompleted: res.deviceEnrollmentStatus === 'COMPLETED',
-        enrollmentCompleted: !!res.enrollmentComplete || res.enrollmentStatus === 'COMPLETED',
-        enrollmentStatus: res.enrollmentStatus,
-        faceEnrollmentStatus: res.faceEnrollmentStatus,
-        deviceEnrollmentStatus: res.deviceEnrollmentStatus,
-      };
-    } catch {
-      return {
-        personalDetailsCompleted: true,
-        faceEnrollmentCompleted: false,
-        deviceRegistrationCompleted: false,
-        enrollmentCompleted: false,
-        enrollmentStatus: 'PENDING',
-        faceEnrollmentStatus: 'PENDING',
-        deviceEnrollmentStatus: 'PENDING',
-      };
-    }
+  async getEnrollmentStatus(options = {}) {
+    const res = await apiClient.getCached('/api/student/enrollment/status', {
+      staleTimeMs: apiClient.CACHE_TTL.LIST,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    });
+    return {
+      personalDetailsCompleted: !!res?.personalDetailsConfirmed,
+      faceEnrollmentCompleted: res?.faceEnrollmentStatus === 'COMPLETED',
+      deviceRegistrationCompleted: res?.deviceEnrollmentStatus === 'COMPLETED',
+      enrollmentCompleted: !!res?.enrollmentComplete || res?.enrollmentStatus === 'COMPLETED',
+      enrollmentStatus: res?.enrollmentStatus || 'PENDING',
+      faceEnrollmentStatus: res?.faceEnrollmentStatus || 'PENDING',
+      deviceEnrollmentStatus: res?.deviceEnrollmentStatus || 'PENDING',
+    };
   },
 
   async submitFaceEnrollment(imageFrameBase64, imageBlob) {
@@ -152,6 +178,7 @@ export const studentService = {
       } else {
         res = await apiClient.post('/api/student/face/enroll', { frame: '' });
       }
+      apiClient.invalidateCache(['/api/student/enrollment/status', '/api/student/profile']);
       return {
         success: res.status === 'COMPLETED' || res.enrolled === true,
         message: res.message || 'Face biometric enrollment processed successfully.',
@@ -177,6 +204,7 @@ export const studentService = {
       };
 
       const res = await apiClient.post('/api/student/device/enroll', signals);
+      apiClient.invalidateCache(['/api/student/enrollment/status', '/api/student/profile']);
       return {
         success: res.status === 'COMPLETED' || res.enrolled === true,
         message: res.message || 'Device registered successfully.',

@@ -21,7 +21,7 @@ export const VerificationResultPage = () => {
   };
 
   const fraudStatus = decision?.fraudStatus || decision?.status || stepData.fraudStatus || 'FAILED';
-  const attendanceStatus = decision?.finalAttendanceStatus || decision?.attendanceStatus || (fraudStatus === 'SAFE' ? 'PRESENT' : fraudStatus === 'SUSPICIOUS' ? 'PENDING_REVIEW' : 'FAILED');
+  const attendanceStatus = decision?.finalAttendanceStatus || decision?.attendanceStatus || (fraudStatus === 'SAFE' ? 'PRESENT' : fraudStatus === 'SUSPICIOUS' ? 'SUSPICIOUS' : fraudStatus === 'PENDING' ? 'PENDING' : 'REJECTED');
 
   const resultData = {
     attendanceStatus: attendanceStatus,
@@ -30,10 +30,10 @@ export const VerificationResultPage = () => {
     riskScore: decision?.riskScore ?? stepData.riskScore ?? null,
     message: decision?.message || (fraudStatus === 'SAFE' ? 'Your attendance has been successfully recorded.' : fraudStatus === 'SUSPICIOUS' ? 'Attendance requires review by faculty.' : 'Attendance verification failed.'),
     failedStep: getFailedStepName(),
-    rawQrStatus: decision?.rawQrStatus || stepData.rawQrStatus || 'QR_VALID',
-    rawFaceStatus: decision?.rawFaceStatus || stepData.rawFaceStatus || (fraudStatus === 'SAFE' ? 'FACE_MATCH' : 'FACE_MISMATCH'),
-    rawDeviceStatus: decision?.rawDeviceStatus || stepData.rawDeviceStatus || (fraudStatus === 'SAFE' ? 'DEVICE_RECOGNIZED' : 'NEW_DEVICE'),
-    rawLocationStatus: decision?.rawLocationStatus || stepData.rawLocationStatus || (fraudStatus === 'SAFE' ? 'LOCATION_VALID' : 'OUT_OF_BOUNDS'),
+    rawQrStatus: decision?.rawQrStatus || stepData.rawQrStatus || 'NOT_AVAILABLE',
+    rawFaceStatus: decision?.rawFaceStatus || stepData.rawFaceStatus || 'NOT_AVAILABLE',
+    rawDeviceStatus: decision?.rawDeviceStatus || stepData.rawDeviceStatus || 'NOT_AVAILABLE',
+    rawLocationStatus: decision?.rawLocationStatus || stepData.rawLocationStatus || 'NOT_AVAILABLE',
     mlAnomalyScore: decision?.mlAnomalyScore ?? stepData.mlAnomalyScore ?? null,
     mlAnomalyLabel: decision?.mlAnomalyLabel ?? stepData.mlAnomalyLabel ?? null,
     verificationSummary: decision?.verificationSummary || {

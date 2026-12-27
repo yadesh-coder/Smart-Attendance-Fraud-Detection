@@ -92,7 +92,7 @@ export const FacultySubjectDetails = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
             <div>
               <p className="text-slate-400 font-medium">Subject Code</p>
-              <p className="font-mono font-bold text-blue-600 dark:text-blue-400 text-base mt-0.5">
+              <p className="font-mono font-bold text-[#D4FF00] text-base mt-0.5">
                 {subject.code}
               </p>
             </div>

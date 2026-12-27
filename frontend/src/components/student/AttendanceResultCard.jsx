@@ -33,7 +33,7 @@ export const AttendanceResultCard = ({
           <div className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-8 h-8" />
           </div>
-        ) : fraudStatus === 'SUSPICIOUS' || attendanceStatus === 'PENDING_REVIEW' ? (
+        ) : fraudStatus === 'SUSPICIOUS' || attendanceStatus === 'SUSPICIOUS' || attendanceStatus === 'PENDING' || attendanceStatus === 'PENDING_REVIEW' ? (
           <div className="w-16 h-16 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-8 h-8" />
           </div>
@@ -45,14 +45,20 @@ export const AttendanceResultCard = ({
 
         <div className="space-y-2">
           <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-            {attendanceStatus === 'PRESENT' ? 'Attendance Verified' : fraudStatus === 'SUSPICIOUS' ? 'Attendance Pending Review' : 'Attendance Verification Rejected'}
+            {attendanceStatus === 'PRESENT'
+              ? 'Attendance Verified'
+              : (fraudStatus === 'SUSPICIOUS' || attendanceStatus === 'SUSPICIOUS' || attendanceStatus === 'PENDING_REVIEW')
+              ? 'Attendance Marked Suspicious'
+              : attendanceStatus === 'PENDING'
+              ? 'Attendance Verification Pending'
+              : 'Attendance Verification Rejected'}
           </h3>
 
           <div className="flex items-center justify-center gap-2">
             <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
               attendanceStatus === 'PRESENT'
                 ? 'bg-emerald-100 dark:bg-emerald-950 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
-                : fraudStatus === 'SUSPICIOUS'
+                : (fraudStatus === 'SUSPICIOUS' || attendanceStatus === 'SUSPICIOUS' || attendanceStatus === 'PENDING' || attendanceStatus === 'PENDING_REVIEW')
                 ? 'bg-amber-100 dark:bg-amber-950 border border-amber-200 text-amber-800 dark:text-amber-300'
                 : 'bg-red-100 dark:bg-red-950 border border-red-200 text-red-800 dark:text-red-300'
             }`}>
@@ -76,7 +82,7 @@ export const AttendanceResultCard = ({
           <div className="grid grid-cols-2 gap-2">
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-400">
-                <QrCode className="w-3.5 h-3.5 text-blue-500" /> QR Code
+                <QrCode className="w-3.5 h-3.5 text-[#D4FF00]" /> QR Code
               </span>
               <span className="font-bold text-slate-900 dark:text-slate-100">{rawQr}</span>
             </div>
@@ -97,9 +103,9 @@ export const AttendanceResultCard = ({
 
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <span className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-400">
-                <Smartphone className="w-3.5 h-3.5 text-purple-500" /> Device
+                <Smartphone className="w-3.5 h-3.5 text-[#D4FF00]" /> Device
               </span>
-              <span className={`font-bold ${rawDevice.includes('MISMATCH') ? 'text-red-600' : rawDevice.includes('NEW') ? 'text-amber-600' : 'text-purple-600'}`}>{rawDevice}</span>
+              <span className={`font-bold ${rawDevice.includes('MISMATCH') ? 'text-[#F87171]' : rawDevice.includes('NEW') ? 'text-[#F59E0B]' : 'text-[#4ADE80]'}`}>{rawDevice}</span>
             </div>
           </div>
 
@@ -111,10 +117,10 @@ export const AttendanceResultCard = ({
 
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <span className="flex items-center gap-1 font-medium text-slate-600 dark:text-slate-400">
-                <Cpu className="w-3.5 h-3.5 text-indigo-500" /> ML IsolationForest
+                <Cpu className="w-3.5 h-3.5 text-[#D4FF00]" /> ML IsolationForest
               </span>
-              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                {typeof mlScore === 'number' ? mlScore.toFixed(4) : '0.2030'} ({mlLabel})
+              <span className="font-mono font-bold text-[#D4FF00]">
+                {typeof mlScore === 'number' ? `${mlScore.toFixed(4)} (${mlLabel || 'EVALUATED'})` : 'Pending / Fallback'}
               </span>
             </div>
           </div>

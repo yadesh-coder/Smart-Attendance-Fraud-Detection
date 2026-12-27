@@ -10,6 +10,7 @@ import com.smartattendance.student.exception.StudentException;
 import com.smartattendance.student.repository.DeviceEnrollmentRepository;
 import com.smartattendance.student.repository.FaceEnrollmentRepository;
 import com.smartattendance.student.repository.StudentRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +27,9 @@ public class StudentService {
     private final DeviceEnrollmentRepository deviceEnrollmentRepository;
     private final AuthServiceClient authServiceClient;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Value("${db.schema.prefix:}")
+    private String dbSchemaPrefix = "";
 
     public StudentService(StudentRepository studentRepository,
                           FaceEnrollmentRepository faceEnrollmentRepository,
@@ -55,6 +59,9 @@ public class StudentService {
         }
 
         String email = request.getEmail().trim().toLowerCase();
+        if (!java.util.regex.Pattern.matches("^[a-z0-9._%+-]+@college\\.edu$", email)) {
+            throw new StudentException("Only college email addresses ending in @college.edu are allowed.", HttpStatus.BAD_REQUEST);
+        }
         String studentId = request.getStudentId().trim().toUpperCase();
 
         org.slf4j.LoggerFactory.getLogger(StudentService.class).info(
@@ -96,9 +103,65 @@ public class StudentService {
 
     @Transactional(readOnly = true)
     public List<StudentResponse> getAllStudents() {
-        return studentRepository.findAll().stream()
-                .map(this::mapToResponse)
+        List<StudentEntity> students = studentRepository.findAll();
+        if (students.isEmpty()) {
+            return List.of();
+        }
+        List<Long> studentIds = students.stream()
+                .map(StudentEntity::getId)
+                .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
+
+        java.util.Map<Long, String> faceStatusByStudentId = new java.util.HashMap<>();
+        if (!studentIds.isEmpty()) {
+            for (FaceEnrollmentEntity fe : faceEnrollmentRepository.findByStudentIdInOrderByIdDesc(studentIds)) {
+                faceStatusByStudentId.putIfAbsent(fe.getStudentId(), fe.getStatus());
+            }
+        }
+        java.util.Map<Long, String> deviceStatusByStudentId = new java.util.HashMap<>();
+        if (!studentIds.isEmpty()) {
+            for (DeviceEnrollmentEntity de : deviceEnrollmentRepository.findByStudentIdIn(studentIds)) {
+                deviceStatusByStudentId.putIfAbsent(de.getStudentId(), de.getStatus());
+            }
+        }
+
+        return students.stream().map(entity -> {
+            String faceStatus = faceStatusByStudentId.getOrDefault(entity.getId(), "PENDING");
+            String deviceStatus = deviceStatusByStudentId.getOrDefault(entity.getId(), "PENDING");
+            boolean isFaceDone = "COMPLETED".equalsIgnoreCase(faceStatus) || "REGISTERED".equalsIgnoreCase(faceStatus);
+            boolean isDeviceDone = "COMPLETED".equalsIgnoreCase(deviceStatus) || "REGISTERED".equalsIgnoreCase(deviceStatus);
+            return new StudentResponse(
+                    entity.getId(),
+                    entity.getUserId(),
+                    entity.getStudentId(),
+                    entity.getFullName(),
+                    entity.getEmail(),
+                    entity.getPhone(),
+                    entity.getDepartment(),
+                    entity.getCourse(),
+                    entity.getYear(),
+                    entity.getSection(),
+                    entity.getStatus(),
+                    entity.getEnrollmentStatus(),
+                    faceStatus,
+                    deviceStatus,
+                    isFaceDone,
+                    isDeviceDone,
+                    entity.getCreatedAt(),
+                    entity.getUpdatedAt()
+            );
+        }).collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<StudentEntity> getActiveStudentsForEligibility(java.util.Collection<Long> explicitUserIds) {
+        if (explicitUserIds != null) {
+            if (explicitUserIds.isEmpty()) {
+                return List.of();
+            }
+            return studentRepository.findByUserIdInAndStatusIgnoreCase(explicitUserIds, "ACTIVE");
+        }
+        return studentRepository.findByStatusIgnoreCase("ACTIVE");
     }
 
     @Transactional(readOnly = true)
@@ -316,8 +379,9 @@ public class StudentService {
         Long studentId = student.getId();
 
         // 1. Clean up from attendance_device_db (DEVICE-SERVICE database)
+        String devSchema = (dbSchemaPrefix != null ? dbSchemaPrefix.replaceAll("[^a-zA-Z0-9_]", "") : "") + "attendance_device_db";
         try {
-            jdbcTemplate.update("DELETE FROM attendance_device_db.device_enrollments WHERE LOWER(student_email) = LOWER(?)", email);
+            jdbcTemplate.update("DELETE FROM " + devSchema + ".device_enrollments WHERE LOWER(student_email) = LOWER(?)", email);
         } catch (Exception ignored) {}
 
         // 2. Clean up device enrollment from attendance_student_db
@@ -368,13 +432,14 @@ public class StudentService {
 
         // 3. Reset device binding in attendance_device_db to RESET_REQUIRED and record faculty audit entry
         String resetMarker = "RESET_PENDING_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String devSchema = (dbSchemaPrefix != null ? dbSchemaPrefix.replaceAll("[^a-zA-Z0-9_]", "") : "") + "attendance_device_db";
         try {
             jdbcTemplate.update(
-                    "UPDATE attendance_device_db.device_enrollments SET status = 'RESET_REQUIRED', device_fingerprint_hash = ?, updated_at = NOW() WHERE LOWER(student_email) = LOWER(?)",
+                    "UPDATE " + devSchema + ".device_enrollments SET status = 'RESET_REQUIRED', device_fingerprint_hash = ?, updated_at = NOW() WHERE LOWER(student_email) = LOWER(?)",
                     resetMarker, email
             );
             jdbcTemplate.update(
-                    "INSERT INTO attendance_device_db.device_verification_attempts " +
+                    "INSERT INTO " + devSchema + ".device_verification_attempts " +
                     "(attempt_id, student_user_id, student_email, status, reason, verified_at, created_at) " +
                     "VALUES (?, ?, ?, 'FACULTY_DEVICE_RESET', ?, NOW(), NOW())",
                     "DEV_RST_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(),

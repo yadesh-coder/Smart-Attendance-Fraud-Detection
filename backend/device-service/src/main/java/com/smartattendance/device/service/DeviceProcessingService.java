@@ -117,8 +117,8 @@ public class DeviceProcessingService {
                 deviceFingerprintHash, deviceFingerprintHash, deviceLabel,
                 "DEVICE_ENROLLED", "Device enrolled/confirmed successfully.");
 
-        // 7. Notify Student Service via Internal REST Client
-        studentServiceClient.registerDeviceEnrollment(deviceFingerprintHash, deviceLabel, bearerToken);
+        // 7. Notify Student Service via Internal REST Client (authenticated via X-Service-Auth)
+        studentServiceClient.registerDeviceEnrollment(studentEmail, deviceFingerprintHash, deviceLabel, bearerToken);
 
         // 8. Return Safe Response (Privacy Rule: Never expose raw signals or fingerprint hash)
         return new DeviceEnrollmentResponse("COMPLETED", "Device enrolled successfully.", true);

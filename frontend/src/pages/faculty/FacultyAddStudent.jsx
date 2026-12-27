@@ -6,6 +6,11 @@ import { Button } from '../../components/common/Button';
 import { PasswordInput } from '../../components/forms/PasswordInput';
 import { useToast } from '../../context/ToastContext';
 import { facultyService } from '../../services/facultyService';
+import {
+  COLLEGE_EMAIL_LABEL,
+  COLLEGE_EMAIL_PLACEHOLDER,
+  validateCollegeEmail,
+} from '../../utils/emailValidation';
 import { departmentService } from '../../services/departmentService';
 import { ArrowLeft, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 
@@ -54,12 +59,9 @@ export const FacultyAddStudent = () => {
       setError('Full Name is required.');
       return false;
     }
-    if (!formData.email.trim()) {
-      setError('Email address is required.');
-      return false;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      setError('Please enter a valid institutional email address.');
+    const emailCheck = validateCollegeEmail(formData.email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
       return false;
     }
     if (!formData.section.trim()) {
@@ -94,7 +96,7 @@ export const FacultyAddStudent = () => {
         rollNumber: formData.rollNumber.trim(),
         name: formData.name.trim(),
         fullName: formData.name.trim(),
-        email: formData.email.trim(),
+        email: formData.email.trim().toLowerCase(),
         phone: formData.phone.trim(),
         department: formData.department,
         course: formData.course,
@@ -223,7 +225,7 @@ export const FacultyAddStudent = () => {
                 onChange={handleChange}
                 placeholder="e.g. 2024CSE001"
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -238,7 +240,7 @@ export const FacultyAddStudent = () => {
                 onChange={handleChange}
                 placeholder="e.g. Alex Morgan"
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
           </div>
@@ -246,16 +248,16 @@ export const FacultyAddStudent = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Email Address <span className="text-red-500">*</span>
+                {COLLEGE_EMAIL_LABEL} <span className="text-red-500">*</span>
               </label>
               <input
                 type="email"
                 name="email"
                 value={formData.email}
                 onChange={handleChange}
-                placeholder="e.g. alex.morgan@college.edu"
+                placeholder={COLLEGE_EMAIL_PLACEHOLDER}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -269,7 +271,7 @@ export const FacultyAddStudent = () => {
                 value={formData.phone}
                 onChange={handleChange}
                 placeholder="e.g. +1 555-019-2834"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
           </div>
@@ -284,7 +286,7 @@ export const FacultyAddStudent = () => {
                 value={formData.department}
                 onChange={handleChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               >
                 <option value="">-- Select Department --</option>
                 {departments.map((dept) => (
@@ -305,7 +307,7 @@ export const FacultyAddStudent = () => {
                 value={formData.course}
                 onChange={handleChange}
                 placeholder="e.g. B.Tech"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -318,7 +320,7 @@ export const FacultyAddStudent = () => {
                 value={formData.year}
                 onChange={handleChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               >
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
                   <option key={s} value={s}>
@@ -340,7 +342,7 @@ export const FacultyAddStudent = () => {
                 value={formData.section}
                 onChange={handleChange}
                 placeholder="e.g. A, B"
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
           </div>

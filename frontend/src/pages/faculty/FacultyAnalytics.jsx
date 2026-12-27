@@ -55,7 +55,7 @@ export const FacultyAnalytics = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
+            <div className="p-3 rounded-lg bg-[#191F09] text-[#D4FF00]">
               <Percent className="w-5 h-5" />
             </div>
             <div>

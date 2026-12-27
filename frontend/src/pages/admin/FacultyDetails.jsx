@@ -141,7 +141,7 @@ export const FacultyDetails = () => {
       <Card title="Faculty Overview" subtitle="Account details & departmental assignment">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Shield className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Shield className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Faculty ID / Employee ID</p>
               <p className="font-mono text-sm font-bold text-slate-800 dark:text-slate-100">{faculty.employeeId || faculty.id}</p>
@@ -149,7 +149,7 @@ export const FacultyDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Building className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Building className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Department</p>
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{faculty.department}</p>
@@ -157,7 +157,7 @@ export const FacultyDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Mail className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Mail className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Email Address</p>
               <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{faculty.email}</p>
@@ -165,7 +165,7 @@ export const FacultyDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Phone className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Phone className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Phone Number</p>
               <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{faculty.phone || 'Not provided'}</p>
@@ -173,10 +173,22 @@ export const FacultyDetails = () => {
           </div>
         </div>
 
-        <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Account Status:</span>
-            <StatusBadge status={faculty.status} />
+        <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center flex-wrap gap-3">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Account Status:</span>
+              <StatusBadge status={faculty.status} />
+            </div>
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Assigned Subjects:</span>
+              {typeof faculty.assignedSubjectsCount === 'number' ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/25">
+                  {faculty.assignedSubjectsCount}
+                </span>
+              ) : (
+                <span className="text-xs text-slate-400 italic">Unavailable</span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center space-x-2">

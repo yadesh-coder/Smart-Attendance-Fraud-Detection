@@ -45,27 +45,27 @@ public class StudentProfileController {
     }
 
     @PostMapping("/enrollment/face")
-    public ResponseEntity<EnrollmentStatusResponse> completeFaceStep(@RequestBody(required = false) Map<String, String> body) {
-        String email = getAuthenticatedEmail();
-        String ref = body != null ? body.get("templateReference") : null;
-        EnrollmentStatusResponse status = studentService.completeFaceStep(email, ref);
-        return ResponseEntity.ok(status);
+    public ResponseEntity<Map<String, Object>> completeFaceStep(@RequestBody(required = false) Map<String, String> body) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "status", 403,
+                "message", "Direct client submission of biometric face templates is not permitted. Use Face Service."
+        ));
     }
 
     @GetMapping("/enrollment/face/stored-template")
     public ResponseEntity<Map<String, Object>> getStoredFaceTemplate() {
-        String email = getAuthenticatedEmail();
-        Map<String, Object> response = studentService.getStoredFaceTemplate(email);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "status", 403,
+                "message", "Direct client retrieval of raw biometric face templates is not permitted."
+        ));
     }
 
     @PostMapping("/enrollment/device")
-    public ResponseEntity<EnrollmentStatusResponse> completeDeviceStep(@RequestBody(required = false) Map<String, String> body) {
-        String email = getAuthenticatedEmail();
-        String label = body != null ? body.get("deviceLabel") : null;
-        String hash = body != null ? body.get("deviceFingerprintHash") : null;
-        EnrollmentStatusResponse status = studentService.completeDeviceStep(email, label, hash);
-        return ResponseEntity.ok(status);
+    public ResponseEntity<Map<String, Object>> completeDeviceStep(@RequestBody(required = false) Map<String, String> body) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "status", 403,
+                "message", "Direct client submission of device fingerprint hashes is not permitted. Use Device Service."
+        ));
     }
 
     private String getAuthenticatedEmail() {

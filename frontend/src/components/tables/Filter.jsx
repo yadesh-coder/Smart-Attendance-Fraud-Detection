@@ -1,5 +1,5 @@
 import React from 'react';
-import { Filter as FilterIcon } from 'lucide-react';
+import { Filter as FilterIcon, ChevronDown } from 'lucide-react';
 
 export const Filter = ({
   options,
@@ -10,21 +10,26 @@ export const Filter = ({
 }) => {
   return (
     <div className={`relative inline-flex items-center ${className}`}>
-      <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
+      <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-[#71717A]">
         <FilterIcon className="w-3.5 h-3.5" />
       </div>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 pl-8 pr-7 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 appearance-none cursor-pointer"
+        className="text-xs rounded-lg border border-[#272A2E] bg-[#14171A] text-[#E4E4E7] pl-8 pr-8 py-2 min-h-[36px] focus:outline-none focus:border-[#D4FF00]/70 focus:ring-2 focus:ring-[#D4FF00]/15 appearance-none cursor-pointer transition-colors hover:border-[#3A3E44]"
       >
-        <option value="">{label}</option>
+        <option value="" className="bg-[#14171A] text-[#E4E4E7]">
+          {label}
+        </option>
         {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
+          <option key={opt.value} value={opt.value} className="bg-[#14171A] text-[#E4E4E7]">
             {opt.label}
           </option>
         ))}
       </select>
+      <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-[#71717A]">
+        <ChevronDown className="w-3.5 h-3.5" />
+      </div>
     </div>
   );
 };

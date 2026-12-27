@@ -8,6 +8,8 @@ public class QrValidationResponse {
     private String locationStatus;
     private String deviceStatus;
     private String overallStatus;
+    private Double mlAnomalyScore;
+    private String mlAnomalyLabel;
 
     public QrValidationResponse() {}
 
@@ -79,5 +81,21 @@ public class QrValidationResponse {
 
     public void setOverallStatus(String overallStatus) {
         this.overallStatus = overallStatus;
+    }
+
+    public Double getMlAnomalyScore() {
+        return mlAnomalyScore;
+    }
+
+    public void setMlAnomalyScore(Double mlAnomalyScore) {
+        this.mlAnomalyScore = mlAnomalyScore;
+    }
+
+    public String getMlAnomalyLabel() {
+        return mlAnomalyLabel;
+    }
+
+    public void setMlAnomalyLabel(String mlAnomalyLabel) {
+        this.mlAnomalyLabel = mlAnomalyLabel;
     }
 }

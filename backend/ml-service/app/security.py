@@ -3,6 +3,12 @@ from fastapi import Header, HTTPException, status
 from app.config import settings
 
 def get_current_user(authorization: str = Header(None)) -> dict:
+    if not settings.JWT_SECRET or len(settings.JWT_SECRET.encode("utf-8")) < 32:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication signing secret is not configured."
+        )
+
     if not authorization:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -15,10 +21,15 @@ def get_current_user(authorization: str = Header(None)) -> dict:
 
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256", "HS384", "HS512"])
-    except Exception as e:
+    except jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid authentication token: {str(e)}"
+            detail="Authentication token has expired."
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token."
         )
 
     if payload.get("mustChangePassword"):

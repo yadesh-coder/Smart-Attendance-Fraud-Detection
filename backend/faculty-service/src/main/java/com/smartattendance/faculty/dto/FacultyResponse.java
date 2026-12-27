@@ -13,12 +13,17 @@ public class FacultyResponse {
     private String department;
     private String designation;
     private String status;
+    private Long assignedSubjectsCount = 0L;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
     public FacultyResponse() {}
 
     public FacultyResponse(Long id, Long userId, String employeeId, String fullName, String email, String phone, String department, String designation, String status, LocalDateTime createdAt, LocalDateTime updatedAt) {
+        this(id, userId, employeeId, fullName, email, phone, department, designation, status, 0L, createdAt, updatedAt);
+    }
+
+    public FacultyResponse(Long id, Long userId, String employeeId, String fullName, String email, String phone, String department, String designation, String status, Long assignedSubjectsCount, LocalDateTime createdAt, LocalDateTime updatedAt) {
         this.id = id;
         this.userId = userId;
         this.employeeId = employeeId;
@@ -28,6 +33,7 @@ public class FacultyResponse {
         this.department = department;
         this.designation = designation;
         this.status = status;
+        this.assignedSubjectsCount = assignedSubjectsCount != null ? assignedSubjectsCount : 0L;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
@@ -102,6 +108,14 @@ public class FacultyResponse {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public Long getAssignedSubjectsCount() {
+        return assignedSubjectsCount;
+    }
+
+    public void setAssignedSubjectsCount(Long assignedSubjectsCount) {
+        this.assignedSubjectsCount = assignedSubjectsCount != null ? assignedSubjectsCount : 0L;
     }
 
     public LocalDateTime getCreatedAt() {

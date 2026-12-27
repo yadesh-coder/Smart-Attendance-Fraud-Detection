@@ -114,7 +114,25 @@ public class AttendanceSessionEntity {
             int day = Integer.parseInt(dateParts[2]);
             int hour = Integer.parseInt(timeParts[0]);
             int minute = Integer.parseInt(timeParts[1]);
-            return java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone);
+            java.time.ZonedDateTime endDt = java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone);
+            java.time.ZonedDateTime startDt = calculateStartDateTime();
+            if (startDt != null && endDt.isBefore(startDt)) {
+                java.time.ZonedDateTime nextDayEnd = endDt.plusDays(1);
+                long spanMinutes = java.time.Duration.between(startDt, nextDayEnd).toMinutes();
+                if (spanMinutes > 0 && spanMinutes <= 480) {
+                    return nextDayEnd;
+                }
+            }
+            if (this.qrExpiresAt != null && startDt != null) {
+                java.time.ZonedDateTime qrExpIst = this.qrExpiresAt.atZone(zone);
+                if (qrExpIst.toLocalTime().getHour() == hour
+                        && qrExpIst.toLocalTime().getMinute() == minute
+                        && qrExpIst.isAfter(startDt)
+                        && java.time.Duration.between(startDt, qrExpIst).toMinutes() <= 480) {
+                    return qrExpIst;
+                }
+            }
+            return endDt;
         } catch (Exception e) {
             return null;
         }

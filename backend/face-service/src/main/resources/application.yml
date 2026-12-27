@@ -22,6 +22,7 @@ eureka:
 student:
   service:
     url: ${STUDENT_SERVICE_URL:http://localhost:8081/api/student/enrollment/face}
+    internal-url: ${STUDENT_SERVICE_INTERNAL_URL:http://localhost:8084}
 
 attendance:
   service:
@@ -29,7 +30,11 @@ attendance:
 
 internal:
   service:
-    secret: ${INTERNAL_SERVICE_SECRET:smart_attendance_internal_svc_auth_2026_key}
+    secret: ${INTERNAL_SERVICE_SECRET:}
+
+ml:
+  service:
+    face-url: ${ML_FACE_EMBEDDING_URL:http://127.0.0.1:8090/api/ml/face/embedding}
 
 jwt:
-  secret: "smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum"
+  secret: ${JWT_SECRET}

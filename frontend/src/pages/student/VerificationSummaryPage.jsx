@@ -60,11 +60,15 @@ export const VerificationSummaryPage = () => {
           (decision.status === 'SAFE'
             ? 'PRESENT'
             : decision.status === 'SUSPICIOUS'
-            ? 'PENDING_REVIEW'
-            : 'NOT_MARKED'),
+            ? 'SUSPICIOUS'
+            : decision.status === 'REJECTED'
+            ? 'REJECTED'
+            : 'PENDING'),
         fraudStatus: decision.fraudStatus || decision.status,
         riskLevel: decision.riskLevel || null,
         riskScore: decision.riskScore ?? null,
+        mlAnomalyScore: decision.mlAnomalyScore ?? null,
+        mlAnomalyLabel: decision.mlAnomalyLabel ?? null,
       });
 
       setAnalysisState('ANALYSIS_COMPLETE');
@@ -122,7 +126,7 @@ export const VerificationSummaryPage = () => {
         <Card title="Class Session Details">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="flex items-center space-x-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <BookOpen className="w-4 h-4 text-blue-500 shrink-0" />
+              <BookOpen className="w-4 h-4 text-[#D4FF00] shrink-0" />
               <div className="min-w-0">
                 <p className="text-[10px] text-slate-400 font-medium uppercase">Subject</p>
                 <p className="font-bold text-slate-800 dark:text-slate-200 truncate">
@@ -142,7 +146,7 @@ export const VerificationSummaryPage = () => {
             </div>
 
             <div className="flex items-center space-x-2.5 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <Calendar className="w-4 h-4 text-purple-500 shrink-0" />
+              <Calendar className="w-4 h-4 text-[#D4FF00] shrink-0" />
               <div className="min-w-0">
                 <p className="text-[10px] text-slate-400 font-medium uppercase">Date</p>
                 <p className="font-bold text-slate-800 dark:text-slate-200">

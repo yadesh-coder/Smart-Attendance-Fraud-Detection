@@ -59,18 +59,32 @@ export const FacultyProfile = () => {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (isUpdatingProfile) return;
+
+    const trimmedName = (profileData.name || '').trim();
+    if (trimmedName.length < 2) {
+      setProfileError('Full name must be at least 2 characters.');
+      return;
+    }
+
     setIsUpdatingProfile(true);
     setProfileError(null);
 
     try {
-      await facultyService.updateFacultyProfile({
-        name: profileData.name,
-        email: profileData.email,
-        phone: profileData.phone,
+      const updated = await facultyService.updateFacultyProfile({
+        name: trimmedName,
+        phone: (profileData.phone || '').trim(),
       });
+      setProfileData((prev) => ({
+        ...prev,
+        name: updated.name || trimmedName,
+        phone: updated.phone ?? prev.phone,
+      }));
+      updateUser({ name: updated.name || trimmedName });
       addToast('success', 'Profile Updated', 'Faculty profile updated successfully.');
     } catch (err) {
-      setProfileError('Failed to update profile on backend.');
+      const msg = err?.message || err?.response?.data?.message || 'Failed to update profile on backend.';
+      setProfileError(msg);
     } finally {
       setIsUpdatingProfile(false);
     }
@@ -159,7 +173,7 @@ export const FacultyProfile = () => {
                   Account Role
                 </label>
                 <div className="flex items-center space-x-2 px-3 py-2 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 text-xs font-bold uppercase">
-                  <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#D4FF00]" />
                   <span>FACULTY</span>
                 </div>
               </div>
@@ -175,7 +189,7 @@ export const FacultyProfile = () => {
                 value={profileData.name}
                 onChange={handleProfileChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -188,9 +202,10 @@ export const FacultyProfile = () => {
                   type="email"
                   name="email"
                   value={profileData.email}
-                  onChange={handleProfileChange}
-                  required
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  disabled
+                  readOnly
+                  title="Official email is managed by the administrator"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed"
                 />
               </div>
 
@@ -203,7 +218,7 @@ export const FacultyProfile = () => {
                   name="phone"
                   value={profileData.phone}
                   onChange={handleProfileChange}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
                 />
               </div>
             </div>
@@ -256,7 +271,7 @@ export const FacultyProfile = () => {
                 value={passwordData.currentPassword}
                 onChange={handlePasswordChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -271,7 +286,7 @@ export const FacultyProfile = () => {
                 value={passwordData.newPassword}
                 onChange={handlePasswordChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 
@@ -286,7 +301,7 @@ export const FacultyProfile = () => {
                 value={passwordData.confirmPassword}
                 onChange={handlePasswordChange}
                 required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               />
             </div>
 

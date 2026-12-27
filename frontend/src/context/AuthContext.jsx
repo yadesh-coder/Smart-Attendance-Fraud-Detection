@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
+import { clearQueryCache, setCacheUserScope } from '../utils/queryCache';
 
 const AuthContext = createContext(undefined);
 
@@ -11,8 +12,15 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     let isMounted = true;
+    let activeController = null;
 
     const initializeAuth = async () => {
+      if (activeController) {
+        activeController.abort();
+      }
+      const controller = new AbortController();
+      activeController = controller;
+
       const token = localStorage.getItem('smart_attendance_token');
       if (!token || token.startsWith('demo-token-')) {
         localStorage.removeItem('smart_attendance_token');
@@ -25,23 +33,43 @@ export const AuthProvider = ({ children }) => {
       }
 
       try {
-        const verifiedUser = await authService.getCurrentUser();
-        if (isMounted && verifiedUser && verifiedUser.role) {
+        const verifiedUser = await authService.getCurrentUser({ signal: controller.signal });
+        if (controller.signal.aborted || !isMounted) return;
+        if (verifiedUser && verifiedUser.role) {
+          setCacheUserScope(verifiedUser);
           setUser(verifiedUser);
           localStorage.setItem('smart_attendance_user', JSON.stringify(verifiedUser));
-        } else if (isMounted) {
+        } else {
+          clearQueryCache();
+          setCacheUserScope(null);
           localStorage.removeItem('smart_attendance_token');
           localStorage.removeItem('smart_attendance_user');
           setUser(null);
         }
-      } catch {
-        localStorage.removeItem('smart_attendance_token');
-        localStorage.removeItem('smart_attendance_user');
-        if (isMounted) {
+      } catch (err) {
+        if (err?.name === 'AbortError' || controller.signal.aborted || !isMounted) {
+          return;
+        }
+        if (err?.status === 401 || err?.status === 403) {
+          localStorage.removeItem('smart_attendance_token');
+          localStorage.removeItem('smart_attendance_user');
+          setUser(null);
+        } else {
+          // Preserve valid session during transient backend restarts / network hiccups
+          try {
+            const cached = localStorage.getItem('smart_attendance_user');
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (parsed && parsed.role) {
+                setUser(parsed);
+                return;
+              }
+            }
+          } catch {}
           setUser(null);
         }
       } finally {
-        if (isMounted) {
+        if (isMounted && !controller.signal.aborted) {
           setIsLoading(false);
         }
       }
@@ -50,7 +78,7 @@ export const AuthProvider = ({ children }) => {
     initializeAuth();
 
     const handleStorageChange = (event) => {
-      if (event.key === 'smart_attendance_token' || event.key === 'smart_attendance_user' || event.key === null) {
+      if (event.key === 'smart_attendance_token' || event.key === null) {
         initializeAuth();
       }
     };
@@ -58,15 +86,26 @@ export const AuthProvider = ({ children }) => {
 
     return () => {
       isMounted = false;
+      if (activeController) {
+        activeController.abort();
+      }
       window.removeEventListener('storage', handleStorageChange);
     };
   }, []);
 
+  const logoutTimerRef = React.useRef(null);
+
   const login = async (credentials) => {
+    if (logoutTimerRef.current) {
+      clearTimeout(logoutTimerRef.current);
+      logoutTimerRef.current = null;
+    }
+    setIsLoggingOut(false);
     setIsLoading(true);
     setError(null);
     try {
       const response = await authService.login(credentials);
+      setCacheUserScope(response.user);
       setUser(response.user);
       localStorage.setItem('smart_attendance_user', JSON.stringify(response.user));
       return response.user;
@@ -89,8 +128,12 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = (navigateFn) => {
-    // 1. Mark as logging out so ProtectedRoute does not redirect to /login
+    // 1. Mark as logging out and clear credentials + cache synchronously so no request can re-hydrate old scope
     setIsLoggingOut(true);
+    clearQueryCache();
+    setCacheUserScope(null);
+    localStorage.removeItem('smart_attendance_user');
+    localStorage.removeItem('smart_attendance_token');
 
     // 2. Call backend logout asynchronously without blocking local transition
     authService.logout().catch(() => {});
@@ -102,11 +145,12 @@ export const AuthProvider = ({ children }) => {
       window.location.href = '/';
     }
 
-    // 4. Clear local user and session state after navigation has initiated
-    setTimeout(() => {
+    // 4. Clear React user state after navigation has initiated
+    if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
+    logoutTimerRef.current = setTimeout(() => {
       setUser(null);
-      localStorage.removeItem('smart_attendance_user');
       setIsLoggingOut(false);
+      logoutTimerRef.current = null;
     }, 850);
   };
 

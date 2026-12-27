@@ -85,7 +85,7 @@ export const SubjectDetails = () => {
       <Card title="Course Information" subtitle="Curriculum details & department catalog information">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <BookOpen className="w-4 h-4 text-blue-600 mt-0.5" />
+            <BookOpen className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Subject Code</p>
               <p className="font-mono text-sm font-bold text-slate-800 dark:text-slate-100">{subject.code}</p>
@@ -93,7 +93,7 @@ export const SubjectDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Building className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Building className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Department</p>
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{subject.department}</p>
@@ -101,7 +101,7 @@ export const SubjectDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Layers className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Layers className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Semester & Section</p>
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
@@ -111,7 +111,7 @@ export const SubjectDetails = () => {
           </div>
 
           <div className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-            <Calendar className="w-4 h-4 text-blue-600 mt-0.5" />
+            <Calendar className="w-4 h-4 text-[#D4FF00] mt-0.5" />
             <div>
               <p className="font-semibold text-slate-500 dark:text-slate-400">Academic Year</p>
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">{subject.academicYear || '2025-2026'}</p>
@@ -122,7 +122,7 @@ export const SubjectDetails = () => {
         <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
             <div className="flex items-center space-x-2">
-              <UserCheck className="w-4 h-4 text-blue-600" />
+              <UserCheck className="w-4 h-4 text-[#D4FF00]" />
               <span className="font-semibold text-slate-600 dark:text-slate-400">Assigned Faculty:</span>
             </div>
             <span className="font-bold text-slate-800 dark:text-slate-200">

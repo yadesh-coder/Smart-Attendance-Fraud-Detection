@@ -42,7 +42,7 @@ public class InternalVerificationController {
 
     public InternalVerificationController(
             AttendanceService attendanceService,
-            @Value("${internal.service.secret:smart_attendance_internal_svc_auth_2026_key}") String internalServiceSecret) {
+            @Value("${internal.service.secret:}") String internalServiceSecret) {
         this.attendanceService = attendanceService;
         this.internalServiceSecret = internalServiceSecret;
     }
@@ -52,6 +52,10 @@ public class InternalVerificationController {
             @RequestBody Map<String, Object> body,
             @RequestHeader(value = "X-Service-Auth", required = false) String serviceAuth,
             @RequestHeader(value = "Authorization", required = false) String bearerToken) {
+
+        if (internalServiceSecret == null || internalServiceSecret.isBlank()) {
+            throw new AttendanceException("Internal service authentication is not configured.", HttpStatus.SERVICE_UNAVAILABLE);
+        }
 
         if (!isValidServiceAuth(serviceAuth)) {
             throw new AttendanceException("Forbidden: Valid internal service authentication is required.", HttpStatus.FORBIDDEN);

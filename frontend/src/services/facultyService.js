@@ -2,9 +2,13 @@ import { apiClient } from './apiClient';
 
 export const facultyService = {
   // Students Management (Faculty creates students)
-  async getAssignedStudents() {
+  async getAssignedStudents(options = {}) {
     try {
-      const res = await apiClient.get('/api/faculty/students');
+      const res = await apiClient.getCached('/api/faculty/students', {
+        staleTimeMs: apiClient.CACHE_TTL.LIST,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (res || []).map(s => {
         const isFaceDone = s.faceRegistered === true || s.faceEnrollmentStatus === 'COMPLETED' || s.faceEnrollmentStatus === 'REGISTERED';
         const isDeviceDone = s.deviceRegistered === true || s.deviceEnrollmentStatus === 'COMPLETED' || s.deviceEnrollmentStatus === 'REGISTERED';
@@ -57,9 +61,12 @@ export const facultyService = {
   },
 
   async addStudent(studentData) {
+    if (!studentData.password || String(studentData.password).trim().length < 6) {
+      throw new Error('A valid initial password (at least 6 characters) is required to create a student account.');
+    }
     const payload = {
       email: studentData.email,
-      password: studentData.password || 'initialStudentPass123',
+      password: studentData.password,
       fullName: studentData.fullName || studentData.name || 'Student Name',
       studentId: studentData.studentId || studentData.rollNumber || `STU${Math.floor(Math.random() * 10000)}`,
       phone: studentData.phone || '9876543210',
@@ -69,6 +76,7 @@ export const facultyService = {
       section: studentData.section || 'A',
     };
     const s = await apiClient.post('/api/faculty/students', payload);
+    apiClient.invalidateCache(['/api/faculty/students', '/api/faculty/analytics']);
     return {
       id: String(s.id),
       rollNumber: s.studentId || s.rollNumber || '',
@@ -92,6 +100,7 @@ export const facultyService = {
         status: studentData.status,
       };
       const s = await apiClient.put(`/api/faculty/students/${id}`, payload);
+      apiClient.invalidateCache(['/api/faculty/students', `/api/faculty/students/${id}`]);
       if (!s) return null;
       const isFaceDone = s.faceRegistered === true || s.faceEnrollmentStatus === 'COMPLETED' || s.faceEnrollmentStatus === 'REGISTERED';
       const isDeviceDone = s.deviceRegistered === true || s.deviceEnrollmentStatus === 'COMPLETED' || s.deviceEnrollmentStatus === 'REGISTERED';
@@ -118,6 +127,7 @@ export const facultyService = {
   async deactivateStudent(id) {
     try {
       await apiClient.delete(`/api/faculty/students/${id}`);
+      apiClient.invalidateCache(['/api/faculty/students', '/api/faculty/analytics']);
       return true;
     } catch {
       return false;
@@ -125,9 +135,13 @@ export const facultyService = {
   },
 
   // Subjects Management
-  async getFacultySubjects() {
+  async getFacultySubjects(options = {}) {
     try {
-      const list = await apiClient.get('/api/faculty/subjects');
+      const list = await apiClient.getCached('/api/faculty/subjects', {
+        staleTimeMs: apiClient.CACHE_TTL.SUBJECTS,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (list || []).map(s => ({
         id: String(s.id),
         code: s.subjectCode || s.code || '',
@@ -171,6 +185,7 @@ export const facultyService = {
       section: subjectData.section || '',
     };
     const res = await apiClient.post('/api/faculty/subjects', payload);
+    apiClient.invalidateCache(['/api/faculty/subjects', '/api/subjects']);
     return {
       id: String(res.id),
       code: res.subjectCode || res.code || '',
@@ -192,6 +207,7 @@ export const facultyService = {
         section: subjectData.section,
       };
       const res = await apiClient.put(`/api/faculty/subjects/${id}`, payload);
+      apiClient.invalidateCache(['/api/faculty/subjects', `/api/faculty/subjects/${id}`, '/api/subjects']);
       if (!res) return null;
       return {
         id: String(res.id),
@@ -210,6 +226,7 @@ export const facultyService = {
   async deleteSubject(id) {
     try {
       await apiClient.delete(`/api/faculty/subjects/${id}`);
+      apiClient.invalidateCache(['/api/faculty/subjects', '/api/subjects']);
       return true;
     } catch {
       return false;
@@ -217,23 +234,32 @@ export const facultyService = {
   },
 
   // Attendance Sessions
-  async getFacultySessions() {
+  async getFacultySessions(options = {}) {
     try {
-      const list = await apiClient.get('/api/faculty/attendance/sessions');
+      const list = await apiClient.getCached('/api/faculty/attendance/sessions', {
+        staleTimeMs: apiClient.CACHE_TTL.SESSIONS_LIST,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (list || []).map(s => ({
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         date: s.sessionDate || '',
+        sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
+        startAt: s.startAt || undefined,
+        endAt: s.endAt || undefined,
+        allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
         status: s.status || 'CREATED',
         qrData: s.qrToken || '',
         qrToken: s.qrToken || '',
         attendanceCode: s.attendanceCode,
         attendedCount: s.attendedCount ?? 0,
-        totalStudents: s.totalStudents ?? 0,
+        totalStudents: s.totalStudents ?? null,
+        eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
         qrExpiresAt: s.qrExpiresAt || undefined,
         createdAt: s.createdAt || '',
       }));
@@ -242,9 +268,9 @@ export const facultyService = {
     }
   },
 
-  async getSessionById(id) {
+  async getSessionById(id, options = {}) {
     try {
-      const s = await apiClient.get(`/api/faculty/attendance/sessions/${id}`);
+      const s = await apiClient.get(`/api/faculty/attendance/sessions/${id}`, undefined, options.signal ? { signal: options.signal } : undefined);
       if (!s) return null;
       return {
         id: String(s.id),
@@ -252,25 +278,31 @@ export const facultyService = {
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         date: s.sessionDate || '',
+        sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
+        startAt: s.startAt || undefined,
+        endAt: s.endAt || undefined,
+        allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
         status: s.status || 'CREATED',
         qrData: s.qrToken || '',
         qrToken: s.qrToken || '',
         attendanceCode: s.attendanceCode,
         attendedCount: s.attendedCount ?? 0,
-        totalStudents: s.totalStudents ?? 0,
+        totalStudents: s.totalStudents ?? null,
+        eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
         qrExpiresAt: s.qrExpiresAt || undefined,
         createdAt: s.createdAt || '',
       };
-    } catch {
+    } catch (err) {
+      if (options.throwOnError || err?.name === 'AbortError') throw err;
       return null;
     }
   },
 
-  async getSessionParticipants(id) {
+  async getSessionParticipants(id, options = {}) {
     try {
-      const list = await apiClient.get(`/api/faculty/attendance/sessions/${id}/participants`);
+      const list = await apiClient.get(`/api/faculty/attendance/sessions/${id}/participants`, undefined, options.signal ? { signal: options.signal } : undefined);
       return (list || []).map(p => ({
         id: String(p.id),
         studentId: String(p.studentUserId || ''),
@@ -284,36 +316,47 @@ export const facultyService = {
         time: p.time || (p.markedAt ? p.markedAt.split('T')[1]?.substring(0, 5) : ''),
         markedAt: p.markedAt || '',
       }));
-    } catch {
+    } catch (err) {
+      if (options.throwOnError || err?.name === 'AbortError') throw err;
       return [];
     }
   },
 
-  async getFacultyAttendanceReports() {
-    try {
-      const reports = await apiClient.get('/api/faculty/attendance/reports');
-      return reports || [];
-    } catch {
-      return [];
-    }
+  async getFacultyAttendanceReports(options = {}) {
+    const reports = await apiClient.getCached('/api/faculty/attendance/reports', {
+      staleTimeMs: apiClient.CACHE_TTL.REPORTS,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    });
+    return reports || [];
   },
 
   async createSession(sessionData) {
+    const explicitDate = sessionData.sessionDate || sessionData.date;
+    const localDateStr = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
     const payload = {
       subjectId: sessionData.subjectId || sessionData.subjectCode || 'SUB101',
       subjectCode: sessionData.subjectCode,
       subjectName: sessionData.subjectName,
-      sessionDate: sessionData.sessionDate || sessionData.date || new Date().toISOString().split('T')[0],
+      // When durationMinutes is used, omit sessionDate so the backend computes the authoritative IST date.
+      ...(explicitDate
+        ? { sessionDate: explicitDate }
+        : (sessionData.durationMinutes ? {} : { sessionDate: localDateStr() })),
       startTime: sessionData.startTime,
       endTime: sessionData.endTime,
       durationMinutes: sessionData.durationMinutes,
       latitude: sessionData.latitude,
       longitude: sessionData.longitude,
       allowedRadiusMeters: sessionData.allowedRadiusMeters || 100.0,
-      locationAccuracyMeters: sessionData.locationAccuracyMeters,
+      locationAccuracyMeters: sessionData.locationAccuracyMeters ?? null,
       locationTimestamp: sessionData.locationTimestamp,
+      locationSource: sessionData.locationSource || 'BROWSER_GPS',
     };
     const s = await apiClient.post('/api/faculty/attendance/sessions', payload);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/analytics']);
     return {
       id: String(s.id),
       sessionId: s.sessionId || String(s.id),
@@ -334,6 +377,7 @@ export const facultyService = {
   async startSession(sessionId) {
     try {
       const s = await apiClient.post(`/api/faculty/attendance/sessions/${sessionId}/start`);
+      apiClient.invalidateCache(['/api/faculty/attendance/sessions']);
       if (!s) return null;
       return {
         id: String(s.id),
@@ -348,7 +392,8 @@ export const facultyService = {
         qrToken: s.qrToken || '',
         attendanceCode: s.attendanceCode,
         attendedCount: s.attendedCount ?? 0,
-        totalStudents: s.totalStudents ?? 0,
+        totalStudents: s.totalStudents ?? null,
+        eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
         qrExpiresAt: s.qrExpiresAt || undefined,
         createdAt: s.createdAt || '',
       };
@@ -359,6 +404,7 @@ export const facultyService = {
 
   async closeSession(sessionId) {
     const res = await apiClient.post(`/api/faculty/attendance/sessions/${sessionId}/close`);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/attendance/reports', '/api/faculty/analytics']);
     return !!res;
   },
 
@@ -371,9 +417,13 @@ export const facultyService = {
   },
 
   // Fraud Alerts & Analytics
-  async getFacultyFraudAlerts() {
+  async getFacultyFraudAlerts(options = {}) {
     try {
-      return await apiClient.get('/api/faculty/fraud-alerts');
+      return await apiClient.getCached('/api/faculty/fraud-alerts', {
+        staleTimeMs: apiClient.CACHE_TTL.FRAUD,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return [];
     }
@@ -387,17 +437,25 @@ export const facultyService = {
     }
   },
 
-  async getFacultyAnalytics() {
+  async getFacultyAnalytics(options = {}) {
     try {
-      return await apiClient.get('/api/faculty/analytics');
+      return await apiClient.getCached('/api/faculty/analytics', {
+        staleTimeMs: apiClient.CACHE_TTL.ANALYTICS,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return { averageAttendanceRate: 0, totalClassesConducted: 0, totalFlaggedProxies: 0 };
     }
   },
 
-  async getFacultyProfile() {
+  async getFacultyProfile(options = {}) {
     try {
-      const res = await apiClient.get('/api/faculty/profile');
+      const res = await apiClient.getCached('/api/faculty/profile', {
+        staleTimeMs: apiClient.CACHE_TTL.PROFILE,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       if (!res) return null;
       return {
         name: res.fullName || res.name || '',
@@ -413,12 +471,19 @@ export const facultyService = {
   },
 
   async updateFacultyProfile(data) {
-    try {
-      await apiClient.put('/api/faculty/profile', data);
-      return true;
-    } catch {
-      return false;
-    }
+    const payload = {
+      fullName: (data.fullName ?? data.name ?? '').trim(),
+      phone: data.phone != null ? String(data.phone).trim() : '',
+    };
+    const res = await apiClient.put('/api/faculty/profile', payload);
+    return {
+      name: res?.fullName || res?.name || payload.fullName,
+      email: res?.email || data.email || '',
+      phone: res?.phone ?? payload.phone,
+      department: res?.department || '',
+      designation: res?.designation || '',
+      employeeId: res?.employeeId || '',
+    };
   },
 
   async changePassword(currentPassword, newPassword) {

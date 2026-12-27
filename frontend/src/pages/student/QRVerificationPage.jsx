@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -6,7 +6,6 @@ import { Button } from '../../components/common/Button';
 import { VerificationStepper } from '../../components/student/VerificationStepper';
 import { CameraFrame } from '../../components/student/CameraFrame';
 import { useVerification } from '../../context/VerificationContext';
-import { attendanceService } from '../../services/attendanceService';
 import { verificationService } from '../../services/verificationService';
 import { AlertCircle, Clock, User, BookOpen, RefreshCw, XCircle, CheckCircle, QrCode, KeyRound } from 'lucide-react';
 
@@ -18,72 +17,66 @@ export const QRVerificationPage = () => {
   const [scanState, setScanState] = useState('WAITING');
   const [manualCode, setManualCode] = useState('');
   const [errorMessage, setErrorMessage] = useState(null);
+  const submittingRef = useRef(false);
 
   const handleScanQR = async (scannedString) => {
+    if (submittingRef.current || scanState === 'VALIDATING' || scanState === 'VERIFIED') return;
+    submittingRef.current = true;
     setErrorMessage(null);
     setScanState('VALIDATING');
 
     try {
-      const sessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id || 'live-session-id';
+      const sessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id || '';
+      const verResult = await verificationService.verifyQR(sessionId, scannedString);
 
-      let validationRes = await attendanceService.validateSessionQR(sessionId, scannedString);
-
-      if (!validationRes || validationRes.status === 'INVALID') {
-        const verResult = await verificationService.verifyQR(sessionId, scannedString);
-        if (verResult.isValid) {
-          validationRes = {
-            valid: true,
-            status: 'VALID',
-            sessionId: verResult.sessionId || sessionId,
-            verificationAttemptId: verResult.verificationAttemptId,
-          };
-        }
-      }
-
-      if (validationRes.status === 'EXPIRED') {
-        setScanState('EXPIRED');
-        setErrorMessage('This attendance QR has expired.');
-        updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
-        return;
-      }
-
-      if (validationRes.valid || validationRes.status === 'VALID') {
+      if (verResult.isValid) {
         setScanState('VERIFIED');
         updateStepData({
           qrVerified: true,
           qrData: scannedString,
           qrStatus: 'VERIFIED',
-          sessionId: validationRes.sessionId || sessionId,
-          attemptId: validationRes.verificationAttemptId || stepData.attemptId,
+          sessionId: verResult.sessionId || sessionId,
+          attemptId: verResult.verificationAttemptId || stepData.attemptId,
         });
 
         setTimeout(() => {
           navigate('/student/verification/face');
         }, 800);
-      } else {
-        setScanState('INVALID');
-        setErrorMessage('Invalid attendance QR.');
-        updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
+        return;
       }
+
+      const msg = verResult.statusMessage || 'Invalid attendance QR.';
+      if (msg.toLowerCase().includes('expired')) {
+        setScanState('EXPIRED');
+      } else {
+        setScanState('FAILED');
+      }
+      setErrorMessage(msg);
+      updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
     } catch (err) {
       setScanState('FAILED');
       setErrorMessage(err?.message || 'Unable to scan QR. Verification failed on backend.');
       updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
+    } finally {
+      submittingRef.current = false;
     }
   };
 
   const handleVerifyManualCode = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || scanState === 'VALIDATING' || scanState === 'VERIFIED') return;
     if (!manualCode || manualCode.trim().length === 0) {
       setErrorMessage('Please enter the 6-digit attendance code.');
       return;
     }
 
+    submittingRef.current = true;
     setErrorMessage(null);
     setScanState('VALIDATING');
 
     try {
-      const res = await verificationService.verifyCode(manualCode.trim());
+      const sessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id || '';
+      const res = await verificationService.verifyCode(manualCode.trim(), sessionId);
       if (res.isValid) {
         setScanState('VERIFIED');
         updateStepData({
@@ -97,19 +90,23 @@ export const QRVerificationPage = () => {
         setTimeout(() => {
           navigate('/student/verification/face');
         }, 800);
-      } else {
-        setScanState('FAILED');
-        setErrorMessage(res.statusMessage || 'Invalid or expired attendance code.');
-        updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
+        return;
       }
+
+      setScanState('FAILED');
+      setErrorMessage(res.statusMessage || 'Invalid or expired attendance code.');
+      updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
     } catch (err) {
       setScanState('FAILED');
       setErrorMessage(err?.message || 'Attendance code verification failed.');
       updateStepData({ qrVerified: false, qrStatus: 'FAILED' });
+    } finally {
+      submittingRef.current = false;
     }
   };
 
   const resetScan = () => {
+    submittingRef.current = false;
     setScanState('WAITING');
     setErrorMessage(null);
     setManualCode('');
@@ -127,7 +124,7 @@ export const QRVerificationPage = () => {
       {activeSession && (
         <Card>
           <div className="flex items-center space-x-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs">
-            <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <BookOpen className="w-5 h-5 text-[#D4FF00] shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
                 {activeSession.subjectCode} - {activeSession.subjectName}
@@ -154,7 +151,7 @@ export const QRVerificationPage = () => {
           onClick={() => { setMethod('QR'); resetScan(); }}
           className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-lg text-xs font-semibold transition-all ${
             method === 'QR'
-              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-[#D4FF00] shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
@@ -167,7 +164,7 @@ export const QRVerificationPage = () => {
           onClick={() => { setMethod('CODE'); resetScan(); }}
           className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-4 rounded-lg text-xs font-semibold transition-all ${
             method === 'CODE'
-              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
+              ? 'bg-white dark:bg-slate-900 text-[#D4FF00] shadow-sm'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
@@ -188,7 +185,7 @@ export const QRVerificationPage = () => {
         </div>
       )}
 
-      {scanState === 'FAILED' && errorMessage && (
+      {(scanState === 'FAILED' || scanState === 'EXPIRED') && errorMessage && (
         <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -224,7 +221,7 @@ export const QRVerificationPage = () => {
       ) : (
         <Card title="Enter Manual Attendance Code">
           <form onSubmit={handleVerifyManualCode} className="p-6 space-y-6 max-w-md mx-auto text-center">
-            <div className="w-16 h-16 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+            <div className="w-16 h-16 rounded-full bg-[#191F09] border border-[#D4FF00]/25 text-[#D4FF00] flex items-center justify-center mx-auto">
               <KeyRound className="w-8 h-8" />
             </div>
 
@@ -240,7 +237,7 @@ export const QRVerificationPage = () => {
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value.replace(/[^0-9]/g, ''))}
                 placeholder="e.g. 583921"
-                className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70 focus:outline-none"
               />
 
               <Button

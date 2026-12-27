@@ -1,6 +1,26 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import jsQR from 'jsqr';
 import { Button } from '../common/Button';
 import { Camera, AlertCircle, RefreshCw, CheckCircle2, QrCode } from 'lucide-react';
+
+function extractQrToken(rawValue) {
+  const trimmed = String(rawValue || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed.qrToken === 'string' && parsed.qrToken.trim()) {
+        return parsed.qrToken.trim();
+      }
+      if (parsed && typeof parsed.token === 'string' && parsed.token.trim()) {
+        return parsed.token.trim();
+      }
+    } catch {
+      // Not JSON; fall through and return exact raw scanned string.
+    }
+  }
+  return trimmed;
+}
 
 export const CameraFrame = ({
   mode,
@@ -12,20 +32,27 @@ export const CameraFrame = ({
   const [hasPermission, setHasPermission] = useState(null);
   const [manualInput, setManualInput] = useState('');
   const [showManualInput, setShowManualInput] = useState(false);
+  const [scanHint, setScanHint] = useState('');
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const canvasRef = useRef(null);
+  const detectorRef = useRef(null);
+  const lastDecodedRef = useRef({ value: '', at: 0 });
+  const isProcessingRef = useRef(isProcessing);
+  isProcessingRef.current = isProcessing;
+  const onCaptureRef = useRef(onCaptureOrScan);
+  onCaptureRef.current = onCaptureOrScan;
 
   const startCamera = async () => {
     setHasPermission(null);
+    setScanHint('');
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: mode === 'face' ? 'user' : { ideal: 'environment' },
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-          },
-        });
+        const videoConstraints =
+          mode === 'face'
+            ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } };
+        const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints });
         streamRef.current = stream;
         setHasPermission(true);
       } else {
@@ -41,6 +68,7 @@ export const CameraFrame = ({
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
       }
     };
   }, [mode]);
@@ -52,31 +80,121 @@ export const CameraFrame = ({
     }
   }, [hasPermission]);
 
-  const handleSimulateScan = () => {
-    if (onCaptureOrScan) {
-      if (showManualInput && manualInput.trim()) {
-        onCaptureOrScan(manualInput.trim());
-      } else if (mode === 'face') {
-        const canvas = document.createElement('canvas');
-        if (
-          videoRef.current &&
-          videoRef.current.readyState >= 2 &&
-          videoRef.current.videoWidth > 0 &&
-          videoRef.current.videoHeight > 0
-        ) {
-          canvas.width = videoRef.current.videoWidth;
-          canvas.height = videoRef.current.videoHeight;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-          }
-          onCaptureOrScan(canvas.toDataURL('image/jpeg', 0.95));
-        } else {
-          console.warn('Camera video stream is not ready or does not have valid dimensions yet.');
+  const decodeCurrentQrFrame = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      return null;
+    }
+
+    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+      try {
+        if (!detectorRef.current) {
+          detectorRef.current = new window.BarcodeDetector({ formats: ['qr_code'] });
         }
-      } else {
-        onCaptureOrScan(manualInput.trim() || 'SESSION-QR-TOKEN');
+        const codes = await detectorRef.current.detect(video);
+        if (codes && codes.length > 0 && codes[0].rawValue) {
+          return extractQrToken(codes[0].rawValue);
+        }
+      } catch {
+        // Fall through to pure-JS jsQR decoder if native detector fails on this device.
       }
+    }
+
+    if (!canvasRef.current) {
+      canvasRef.current = document.createElement('canvas');
+    }
+    const canvas = canvasRef.current;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    // Cap decode canvas width for smooth mobile frame rates while keeping QR modules crisp.
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(vw, vh));
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+      inversionAttempts: 'attemptBoth',
+    });
+    if (decoded && decoded.data) {
+      return extractQrToken(decoded.data);
+    }
+    return null;
+  }, []);
+
+  // Automatic real-time QR scanning loop when in QR mode.
+  useEffect(() => {
+    if (mode !== 'qr' || hasPermission !== true || showManualInput) {
+      return undefined;
+    }
+    let cancelled = false;
+    let scanning = false;
+    const intervalId = setInterval(async () => {
+      if (cancelled || scanning || isProcessingRef.current) return;
+      scanning = true;
+      try {
+        const token = await decodeCurrentQrFrame();
+        if (cancelled || !token || isProcessingRef.current) return;
+        const now = Date.now();
+        // Suppress immediate duplicate dispatches of the same QR string.
+        if (lastDecodedRef.current.value === token && now - lastDecodedRef.current.at < 3000) {
+          return;
+        }
+        lastDecodedRef.current = { value: token, at: now };
+        setScanHint('');
+        if (onCaptureRef.current) {
+          onCaptureRef.current(token);
+        }
+      } finally {
+        scanning = false;
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [mode, hasPermission, showManualInput, decodeCurrentQrFrame]);
+
+  const handleSimulateScan = async () => {
+    if (!onCaptureOrScan) return;
+    setScanHint('');
+
+    if (showManualInput && manualInput.trim()) {
+      onCaptureOrScan(extractQrToken(manualInput.trim()));
+      return;
+    }
+
+    if (mode === 'face') {
+      const canvas = document.createElement('canvas');
+      if (
+        videoRef.current &&
+        videoRef.current.readyState >= 2 &&
+        videoRef.current.videoWidth > 0 &&
+        videoRef.current.videoHeight > 0
+      ) {
+        canvas.width = videoRef.current.videoWidth;
+        canvas.height = videoRef.current.videoHeight;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        }
+        onCaptureOrScan(canvas.toDataURL('image/jpeg', 0.95));
+      } else {
+        console.warn('Camera video stream is not ready or does not have valid dimensions yet.');
+      }
+      return;
+    }
+
+    // Real QR frame decode — never submit a hardcoded placeholder token.
+    const decodedToken = await decodeCurrentQrFrame();
+    if (decodedToken) {
+      lastDecodedRef.current = { value: decodedToken, at: Date.now() };
+      onCaptureOrScan(decodedToken);
+    } else {
+      setScanHint('No QR code detected in the camera frame. Hold the QR code steady inside the box and try again.');
     }
   };
 
@@ -189,6 +307,12 @@ export const CameraFrame = ({
 
       <div className="text-center space-y-3">
         <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">{instructions}</p>
+
+        {scanHint && (
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2 max-w-md mx-auto">
+            {scanHint}
+          </p>
+        )}
 
         <div className="flex items-center justify-center gap-3">
           <Button

@@ -21,6 +21,7 @@ public class SubjectService {
     private final SubjectRepository subjectRepository;
     private final FacultyRepository facultyRepository;
     private final com.smartattendance.faculty.repository.StudentSubjectAssignmentRepository assignmentRepository;
+    private AdminActivityService adminActivityService;
 
     public SubjectService(SubjectRepository subjectRepository,
                           FacultyRepository facultyRepository,
@@ -28,6 +29,17 @@ public class SubjectService {
         this.subjectRepository = subjectRepository;
         this.facultyRepository = facultyRepository;
         this.assignmentRepository = assignmentRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAdminActivityService(AdminActivityService adminActivityService) {
+        this.adminActivityService = adminActivityService;
+    }
+
+    private void recordActivity(String actionType, String entityId, String description) {
+        if (adminActivityService != null) {
+            adminActivityService.recordCurrentActorActivity(actionType, "SUBJECT", entityId, description);
+        }
     }
 
     private void verifyActiveFaculty(Long facultyUserId) {
@@ -69,6 +81,8 @@ public class SubjectService {
         }
 
         SubjectEntity saved = subjectRepository.save(entity);
+        recordActivity("SUBJECT_CREATED", saved.getSubjectId(),
+                "Created subject '" + saved.getSubjectName() + "' (" + saved.getSubjectCode() + ").");
         return mapToResponse(saved);
     }
 
@@ -137,6 +151,8 @@ public class SubjectService {
         }
 
         SubjectEntity updated = subjectRepository.save(entity);
+        recordActivity("SUBJECT_UPDATED", updated.getSubjectId(),
+                "Updated subject '" + updated.getSubjectName() + "' (" + updated.getSubjectCode() + ").");
         return mapToResponse(updated);
     }
 
@@ -164,6 +180,8 @@ public class SubjectService {
 
         entity.setStatus("INACTIVE");
         subjectRepository.save(entity);
+        recordActivity("SUBJECT_DEACTIVATED", entity.getSubjectId(),
+                "Deactivated subject '" + entity.getSubjectName() + "' (" + entity.getSubjectCode() + ").");
     }
 
     @Transactional
@@ -234,7 +252,21 @@ public class SubjectService {
 
     @Transactional(readOnly = true)
     public boolean isStudentAssignedToSubject(String subjectId, Long studentUserId) {
-        return assignmentRepository.existsBySubjectIdAndStudentUserIdAndStatus(subjectId, studentUserId, "ACTIVE");
+        return isStudentAssignedToSubject(subjectId, studentUserId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isStudentAssignedToSubject(String subjectId, Long studentUserId, Long facultyUserIdOrNull) {
+        SubjectEntity subject = subjectRepository.findBySubjectId(subjectId)
+                .or(() -> subjectRepository.findBySubjectCode(subjectId))
+                .orElseThrow(() -> new FacultyException("Subject not found for subjectId: " + subjectId, HttpStatus.NOT_FOUND));
+        if (facultyUserIdOrNull != null) {
+            verifyActiveFaculty(facultyUserIdOrNull);
+            if (!subject.getFacultyUserId().equals(facultyUserIdOrNull)) {
+                throw new FacultyException("Access denied: You do not own this subject.", HttpStatus.FORBIDDEN);
+            }
+        }
+        return assignmentRepository.existsBySubjectIdAndStudentUserIdAndStatus(subject.getSubjectId(), studentUserId, "ACTIVE");
     }
 
     private SubjectResponse mapToResponse(SubjectEntity entity) {

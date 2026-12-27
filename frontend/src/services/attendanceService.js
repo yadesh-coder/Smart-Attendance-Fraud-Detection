@@ -1,9 +1,13 @@
 import { apiClient } from './apiClient';
 
 export const attendanceService = {
-  async getSessions() {
+  async getSessions(options = {}) {
     try {
-      const list = await apiClient.get('/api/faculty/attendance/sessions');
+      const list = await apiClient.getCached('/api/faculty/attendance/sessions', {
+        staleTimeMs: apiClient.CACHE_TTL.SESSIONS_LIST,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (list || []).map(s => ({
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
@@ -27,7 +31,7 @@ export const attendanceService = {
   async getSession(id) {
     try {
       let s = null;
-      const userStr = localStorage.getItem('user');
+      const userStr = localStorage.getItem('smart_attendance_user');
       const user = userStr ? JSON.parse(userStr) : null;
       const isFaculty = user?.role === 'FACULTY' || user?.role === 'ADMIN';
 
@@ -70,10 +74,12 @@ export const attendanceService = {
       latitude: payload.latitude,
       longitude: payload.longitude,
       allowedRadiusMeters: payload.allowedRadiusMeters || 100.0,
-      locationAccuracyMeters: payload.locationAccuracyMeters,
+      locationAccuracyMeters: payload.locationAccuracyMeters ?? null,
       locationTimestamp: payload.locationTimestamp,
+      locationSource: payload.locationSource || 'BROWSER_GPS',
     };
     const s = await apiClient.post('/api/faculty/attendance/sessions', body);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/analytics']);
     return {
       id: String(s.id),
       sessionId: s.sessionId || String(s.id),
@@ -93,6 +99,7 @@ export const attendanceService = {
 
   async startSession(id) {
     const s = await apiClient.post(`/api/faculty/attendance/sessions/${id}/start`);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions']);
     return {
       success: true,
       sessionId: s.sessionId || String(s.id),
@@ -105,42 +112,56 @@ export const attendanceService = {
 
   async closeSession(id) {
     await apiClient.post(`/api/faculty/attendance/sessions/${id}/close`);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/attendance/reports', '/api/faculty/analytics']);
     return { success: true, message: 'Session closed' };
   },
 
   async validateSessionQR(sessionId, qrData) {
-    const res = await apiClient.post('/api/student/attendance/verify-qr', { qrToken: qrData });
+    const payload = { qrToken: qrData };
+    if (sessionId && sessionId !== 'live-session-id') {
+      payload.sessionId = sessionId;
+    }
+    const res = await apiClient.post('/api/student/attendance/verify-qr', payload);
+    const isValid = res.qrStatus === 'QR_VALID';
     return {
-      valid: res.qrStatus === 'QR_VALID',
-      status: 'QR_VALID',
+      valid: isValid,
+      status: isValid ? 'VALID' : (res.qrStatus || 'INVALID'),
       sessionId: res.sessionId || sessionId,
-      verificationAttemptId: res.verificationAttemptId,
+      verificationAttemptId: res.verificationAttemptId || res.attemptId,
       qrStatus: res.qrStatus,
       faceStatus: res.faceStatus,
       locationStatus: res.locationStatus,
       deviceStatus: res.deviceStatus,
       overallStatus: res.overallStatus,
-      message: 'QR validated successfully',
+      message: isValid ? 'QR validated successfully' : (res.message || 'Invalid attendance QR'),
     };
   },
 
-  async getStudentLiveSessions() {
+  async getStudentLiveSessions(options = {}) {
+    const { throwOnError = false, signal } = options;
     try {
-      const list = await apiClient.get('/api/student/attendance/live-sessions');
+      const list = await apiClient.get('/api/student/attendance/live-sessions', undefined, signal ? { signal } : undefined);
       return (list || []).map(s => ({
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         date: s.sessionDate || '',
+        sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
+        startAt: s.startAt || undefined,
+        endAt: s.endAt || undefined,
+        allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
         status: s.status || 'LIVE',
         qrData: s.qrToken || '',
         qrExpiresAt: s.qrExpiresAt || undefined,
         createdAt: s.createdAt || '',
       }));
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || throwOnError) {
+        throw err;
+      }
       return [];
     }
   },

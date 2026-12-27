@@ -15,25 +15,37 @@ export const SystemSettings = () => {
 
   const [settings, setSettings] = useState({
     geoFencingRadiusMeters: 50,
-    faceRecognitionThreshold: 0.85,
-    qrCodeValiditySeconds: 15,
+    faceRecognitionThreshold: 0.82,
+    qrCodeValiditySeconds: 30,
     requireDeviceVerification: true,
-    allowProxyAppeal: false,
+    allowProxyAppeal: true,
     notifyOnCriticalFraud: true,
+    version: 0,
   });
 
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState('30');
   const [emailNotifications, setEmailNotifications] = useState(true);
+  const [saveError, setSaveError] = useState(null);
 
   const loadSettings = async () => {
     setLoading(true);
+    setSaveError(null);
     try {
       const data = await adminService.getSystemSettings();
       if (data) {
-        setSettings(data);
+        setSettings({
+          geoFencingRadiusMeters: data.geoFencingRadiusMeters ?? 50,
+          faceRecognitionThreshold: data.faceRecognitionThreshold ?? 0.82,
+          qrCodeValiditySeconds: data.qrCodeValiditySeconds ?? 30,
+          requireDeviceVerification: data.requireDeviceVerification ?? true,
+          allowProxyAppeal: data.allowProxyAppeal ?? true,
+          notifyOnCriticalFraud: data.notifyOnCriticalFraud ?? true,
+          version: data.version ?? 0,
+        });
       }
-    } catch {
-      addToast('error', 'Load Failed', 'Could not retrieve application preferences.');
+    } catch (err) {
+      setSaveError(err?.message || 'Could not retrieve system settings from backend.');
+      addToast('error', 'Load Failed', err?.message || 'Could not retrieve application preferences.');
     } finally {
       setLoading(false);
     }
@@ -46,13 +58,25 @@ export const SystemSettings = () => {
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
     try {
-      const ok = await adminService.updateSystemSettings(settings);
-      if (ok) {
-        addToast('success', 'Settings Saved', 'System preferences and security parameters updated successfully.');
+      const updated = await adminService.updateSystemSettings(settings);
+      if (updated) {
+        setSettings({
+          geoFencingRadiusMeters: updated.geoFencingRadiusMeters,
+          faceRecognitionThreshold: updated.faceRecognitionThreshold,
+          qrCodeValiditySeconds: updated.qrCodeValiditySeconds,
+          requireDeviceVerification: updated.requireDeviceVerification,
+          allowProxyAppeal: updated.allowProxyAppeal,
+          notifyOnCriticalFraud: updated.notifyOnCriticalFraud,
+          version: updated.version ?? 0,
+        });
       }
-    } catch {
-      addToast('error', 'Save Error', 'Failed to update settings.');
+      addToast('success', 'Settings Saved', 'System preferences and security parameters persisted successfully.');
+    } catch (err) {
+      const msg = err?.message || err?.response?.data?.message || 'Failed to update settings.';
+      setSaveError(msg);
+      addToast('error', 'Save Error', msg);
     } finally {
       setSaving(false);
     }
@@ -70,22 +94,33 @@ export const SystemSettings = () => {
     <div className="space-y-6 max-w-3xl">
       <PageHeader
         title="Admin System Settings"
-        subtitle="Manage administrative application rules, security policy preferences, and notification channels."
+        subtitle="Manage persistent administrative policy preferences and security configuration values."
       />
+
+      {saveError && (
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs">
+          {saveError}
+        </div>
+      )}
+
+      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-xs">
+        <strong>Enforcement Status:</strong> Geofence radius is used as the default for new sessions when faculty do not specify a custom radius (explicit session radii and existing sessions remain unchanged). Face threshold (0.82) and mandatory device verification remain fixed pending policy approval. Appeal and email notification workflows are not yet implemented.
+      </div>
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Account Settings */}
         <Card
           title="Account Settings"
-          subtitle="Administrative account preferences and session security"
+          subtitle="Administrative account preferences (not yet supported)"
         >
           <div className="space-y-4">
             <FormInput
-              label="Admin Inactivity Session Timeout (minutes)"
+              label="Admin Inactivity Session Timeout (minutes — Unavailable)"
               type="number"
               value={sessionTimeoutMinutes}
+              disabled
               onChange={(e) => setSessionTimeoutMinutes(e.target.value)}
-              helperText="Automatic sign-out duration for inactive administrative portal sessions."
+              helperText="Not implemented. JWT expiry is enforced server-side."
             />
           </div>
         </Card>
@@ -97,46 +132,51 @@ export const SystemSettings = () => {
         >
           <div className="space-y-4">
             <FormInput
-              label="Allowed Geofence Distance Threshold (Meters)"
+              label="Default Geofence Radius for New Sessions (Meters — Active Default)"
               type="number"
               value={settings.geoFencingRadiusMeters}
               onChange={(e) =>
                 setSettings({ ...settings, geoFencingRadiusMeters: Number(e.target.value) })
               }
-              helperText="Maximum allowed distance between student device coordinate and classroom centroid."
+              helperText="Used as default for new sessions when no explicit faculty radius is supplied (cached 30s; fallback 100m if unavailable). Stored default 50m is stricter than legacy 100m fallback."
             />
 
             <FormInput
-              label="Dynamic QR Refresh Interval (Seconds)"
+              label="Dynamic QR Refresh Interval (Seconds — Preference Only)"
               type="number"
               value={settings.qrCodeValiditySeconds}
               onChange={(e) =>
                 setSettings({ ...settings, qrCodeValiditySeconds: Number(e.target.value) })
               }
-              helperText="Time-based QR code rotation period during active attendance sessions."
+              helperText="Persisted policy preference. Active sessions currently bind QR expiration to session duration to avoid unexpected session invalidation."
             />
 
             <FormInput
-              label="Minimum Facial Match Score Ratio (0.0 to 1.0)"
+              label="Minimum Facial Match Score Ratio (0.50 to 0.99 — Policy Approval Required)"
               type="number"
-              step="0.05"
+              step="0.01"
+              min="0.50"
+              max="0.99"
               value={settings.faceRecognitionThreshold}
               onChange={(e) =>
                 setSettings({ ...settings, faceRecognitionThreshold: Number(e.target.value) })
               }
-              helperText="Confidence score cutoff required to pass biometric face verification."
+              helperText="Persisted preference. Runtime face-service safely enforces 0.82 until an authorized policy change is approved."
             />
 
             <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs">
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">Require Hardware Device Verification</p>
-                <p className="text-slate-500 text-[11px]">Enforce single bound device fingerprint per student</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Require Hardware Device Verification <span className="ml-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">(MANDATORY)</span>
+                </p>
+                <p className="text-slate-500 text-[11px]">Mandatory for all attendance submissions. Cannot be disabled without explicit policy approval.</p>
               </div>
               <input
                 type="checkbox"
-                checked={settings.requireDeviceVerification}
-                onChange={(e) => setSettings({ ...settings, requireDeviceVerification: e.target.checked })}
-                className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                checked={true}
+                disabled
+                readOnly
+                className="w-4 h-4 text-[#D4FF00] rounded border-slate-300 opacity-70 cursor-not-allowed"
               />
             </div>
           </div>
@@ -145,32 +185,38 @@ export const SystemSettings = () => {
         {/* Notification Preferences */}
         <Card
           title="Notification Preferences"
-          subtitle="Alert dispatch & operational channels"
+          subtitle="External notification dispatch is not yet implemented"
         >
           <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 opacity-70">
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">Critical Fraud Alert Emails</p>
-                <p className="text-slate-500 text-[11px]">Send instant notification when critical anomalies occur</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Critical Fraud Alert Emails <span className="ml-1 text-[10px] font-semibold text-slate-500">(UNSUPPORTED)</span>
+                </p>
+                <p className="text-slate-500 text-[11px]">No external email/notification dispatcher is configured.</p>
               </div>
               <input
                 type="checkbox"
                 checked={settings.notifyOnCriticalFraud}
-                onChange={(e) => setSettings({ ...settings, notifyOnCriticalFraud: e.target.checked })}
-                className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                disabled
+                readOnly
+                className="w-4 h-4 text-[#D4FF00] rounded border-slate-300 cursor-not-allowed"
               />
             </div>
 
-            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 opacity-70">
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">System Digest Digest Emails</p>
-                <p className="text-slate-500 text-[11px]">Receive daily summary reports of administrative updates</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  System Digest Emails <span className="ml-1 text-[10px] font-semibold text-slate-500">(UNSUPPORTED)</span>
+                </p>
+                <p className="text-slate-500 text-[11px]">UI-only placeholder; not persisted or sent.</p>
               </div>
               <input
                 type="checkbox"
                 checked={emailNotifications}
-                onChange={(e) => setEmailNotifications(e.target.checked)}
-                className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                disabled
+                readOnly
+                className="w-4 h-4 text-[#D4FF00] rounded border-slate-300 cursor-not-allowed"
               />
             </div>
           </div>
@@ -182,16 +228,19 @@ export const SystemSettings = () => {
           subtitle="General portal display choices"
         >
           <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 opacity-70">
               <div>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">Allow Proxy Appeal Workflows</p>
-                <p className="text-slate-500 text-[11px]">Enable student appeal submissions for flagged attendance sessions</p>
+                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                  Allow Proxy Appeal Workflows <span className="ml-1 text-[10px] font-semibold text-slate-500">(UNSUPPORTED)</span>
+                </p>
+                <p className="text-slate-500 text-[11px]">No student proxy appeal backend workflow is implemented yet.</p>
               </div>
               <input
                 type="checkbox"
                 checked={settings.allowProxyAppeal}
-                onChange={(e) => setSettings({ ...settings, allowProxyAppeal: e.target.checked })}
-                className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                disabled
+                readOnly
+                className="w-4 h-4 text-[#D4FF00] rounded border-slate-300 cursor-not-allowed"
               />
             </div>
           </div>

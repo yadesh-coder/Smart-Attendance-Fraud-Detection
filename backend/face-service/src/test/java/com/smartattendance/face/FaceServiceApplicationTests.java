@@ -1,6 +1,8 @@
 package com.smartattendance.face;
 
 import com.smartattendance.face.config.JwtTokenProvider;
+import com.smartattendance.face.service.AttendanceServiceClient;
+import com.smartattendance.face.service.FaceProcessingService;
 import com.smartattendance.face.service.StudentServiceClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,19 +11,29 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.client.RestTemplate;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -37,9 +49,16 @@ class FaceServiceApplicationTests {
     @Autowired
     private JwtTokenProvider tokenProvider;
 
+    @Autowired
+    private FaceProcessingService faceProcessingService;
+
     @MockBean
     private StudentServiceClient studentServiceClient;
 
+    @MockBean
+    private AttendanceServiceClient attendanceServiceClient;
+
+    private MockRestServiceServer mockMlServer;
     private String studentToken;
     private String facultyToken;
     private String adminToken;
@@ -50,7 +69,10 @@ class FaceServiceApplicationTests {
         facultyToken = "Bearer " + generateTestToken("202", "faculty.bob@college.edu", "FACULTY");
         adminToken = "Bearer " + generateTestToken("303", "admin@college.edu", "ADMIN");
 
-        Mockito.when(studentServiceClient.registerFaceTemplate(anyString(), anyString()))
+        RestTemplate rt = (RestTemplate) ReflectionTestUtils.getField(faceProcessingService, "restTemplate");
+        mockMlServer = MockRestServiceServer.createServer(rt);
+
+        Mockito.when(studentServiceClient.registerFaceTemplate(anyString(), anyString(), anyString()))
                 .thenReturn(true);
     }
 
@@ -102,7 +124,10 @@ class FaceServiceApplicationTests {
 
     @Test
     void test5_BlankImageWithoutFaceIsRejectedWith400() throws Exception {
-        // Create blank black image without human face features
+        mockMlServer.expect(requestTo("http://localhost:8090/api/ml/face/embedding"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"status\":\"FACE_NOT_DETECTED\",\"verified\":false,\"facesDetected\":0}", MediaType.APPLICATION_JSON));
+
         BufferedImage img = new BufferedImage(100, 100, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setColor(Color.BLACK);
@@ -118,20 +143,31 @@ class FaceServiceApplicationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"frame\":\"" + base64Image + "\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("No usable human face detected in the provided image."));
+                .andExpect(jsonPath("$.message").value("No face detected in submitted frame."));
+        mockMlServer.verify();
+    }
+
+    private String buildValidMlEmbeddingResponse() {
+        String emb = IntStream.range(0, 512)
+                .mapToObj(i -> i == 0 ? "1.0" : "0.0")
+                .collect(Collectors.joining(","));
+        return "{\"status\":\"OK\",\"verified\":true,\"facesDetected\":1,\"frameId\":\"FRM_TEST\",\"embedding\":[" + emb + "]}";
     }
 
     @Test
     void test6_ValidFaceImageSucceedsAndReturnsCompleted() throws Exception {
-        // Create image containing face skin tone and contrast features
+        mockMlServer.expect(requestTo("http://localhost:8090/api/ml/face/embedding"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(buildValidMlEmbeddingResponse(), MediaType.APPLICATION_JSON));
+
         BufferedImage img = new BufferedImage(200, 200, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
-        g.setColor(new Color(230, 180, 150)); // Skin tone
+        g.setColor(new Color(230, 180, 150));
         g.fillRect(20, 20, 160, 160);
-        g.setColor(new Color(30, 30, 30)); // Eyes / Eyebrows
+        g.setColor(new Color(30, 30, 30));
         g.fillRect(50, 60, 30, 15);
         g.fillRect(120, 60, 30, 15);
-        g.fillRect(80, 120, 40, 20); // Mouth
+        g.fillRect(80, 120, 40, 20);
         g.dispose();
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -148,10 +184,15 @@ class FaceServiceApplicationTests {
                 .andExpect(jsonPath("$.rawImage").doesNotExist())
                 .andExpect(jsonPath("$.embedding").doesNotExist())
                 .andExpect(jsonPath("$.templateReference").doesNotExist());
+        mockMlServer.verify();
     }
 
     @Test
     void test7_MultipartFileUploadSucceeds() throws Exception {
+        mockMlServer.expect(requestTo("http://localhost:8090/api/ml/face/embedding"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(buildValidMlEmbeddingResponse(), MediaType.APPLICATION_JSON));
+
         BufferedImage img = new BufferedImage(200, 200, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         g.setColor(new Color(230, 180, 150));
@@ -173,5 +214,20 @@ class FaceServiceApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.enrolled").value(true));
+        mockMlServer.verify();
+    }
+
+    @Test
+    void test8_MlServiceUnavailable_Returns503() throws Exception {
+        mockMlServer.expect(requestTo("http://localhost:8090/api/ml/face/embedding"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withServerError());
+
+        mockMvc.perform(post("/api/student/face/enroll")
+                        .header("Authorization", studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"frame\":\"dGVzdA==\"}"))
+                .andExpect(status().isServiceUnavailable());
+        mockMlServer.verify();
     }
 }

@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Button } from '../../components/common/Button';
 import { StatusBadge } from '../../components/common/StatusBadge';
+import { WireframeTerrain } from '../../components/brand/WireframeTerrain';
 import { facultyService } from '../../services/facultyService';
-import { Radio, Users, ShieldAlert, Plus, BookOpen, Clock, AlertCircle } from 'lucide-react';
+import { Radio, Plus, Clock, AlertCircle, QrCode, ChevronRight, ShieldAlert, BookOpen, Users } from 'lucide-react';
 
 export const FacultyDashboard = () => {
   const navigate = useNavigate();
@@ -19,208 +19,301 @@ export const FacultyDashboard = () => {
   const [fraudAlerts, setFraudAlerts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
 
+  const loadDashboard = async () => {
+    setError(null);
+    try {
+      const [sessionsRes, studentsRes, subjectsRes, alertsRes, analyticsRes] =
+        await Promise.allSettled([
+          facultyService.getFacultySessions(),
+          facultyService.getAssignedStudents(),
+          facultyService.getFacultySubjects(),
+          facultyService.getFacultyFraudAlerts(),
+          facultyService.getFacultyAnalytics(),
+        ]);
+
+      if (sessionsRes.status === 'fulfilled') {
+        setActiveSessions((sessionsRes.value || []).filter((s) => s.status === 'LIVE'));
+      }
+      if (studentsRes.status === 'fulfilled') {
+        setStudents(studentsRes.value || []);
+      }
+      if (subjectsRes.status === 'fulfilled') {
+        setSubjects(subjectsRes.value || []);
+      }
+      if (alertsRes.status === 'fulfilled') {
+        setFraudAlerts(alertsRes.value || []);
+      }
+      if (analyticsRes.status === 'fulfilled') {
+        setAnalytics(analyticsRes.value || null);
+      }
+
+      const allFailed = [sessionsRes, studentsRes, subjectsRes, alertsRes, analyticsRes].every(
+        (r) => r.status === 'rejected'
+      );
+      if (allFailed) {
+        setError('Failed to connect to faculty services. Please verify backend API status.');
+      }
+    } catch {
+      setError('Failed to connect to faculty services. Please verify backend API status.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [sessionsRes, studentsRes, subjectsRes, alertsRes, analyticsRes] =
-          await Promise.all([
-            facultyService.getFacultySessions(),
-            facultyService.getAssignedStudents(),
-            facultyService.getFacultySubjects(),
-            facultyService.getFacultyFraudAlerts(),
-            facultyService.getFacultyAnalytics(),
-          ]);
-
-        if (isMounted) {
-          setActiveSessions(sessionsRes.filter((s) => s.status === 'LIVE'));
-          setStudents(studentsRes);
-          setSubjects(subjectsRes);
-          setFraudAlerts(alertsRes);
-          setAnalytics(analyticsRes);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError('Failed to connect to faculty services. Please verify backend API status.');
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    };
-
-    fetchDashboardData();
+    setLoading(true);
+    loadDashboard().finally(() => {
+      if (!isMounted) return;
+    });
     return () => {
       isMounted = false;
     };
   }, []);
 
+  const primaryLive = activeSessions[0] || null;
+
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Faculty Workspace"
-        subtitle="Schedule live attendance sessions, launch dynamic QR codes, and review proxy detection flags."
-        action={
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#D4FF00]">
+            Faculty Overview
+          </p>
+          <h1 className="font-display text-2xl sm:text-[30px] font-bold tracking-tight text-[#F5F5F5] mt-0.5">
+            Faculty Workspace
+          </h1>
+          <p className="text-[13px] text-[#858B92] mt-1">
+            Launch attendance sessions, monitor live class participation, and review flagged attempts.
+          </p>
+        </div>
+        {!loading && activeSessions.length > 0 && (
           <Button
-            variant="primary"
-            size="sm"
+            variant="outline"
+            size="md"
             icon={<Plus className="w-4 h-4" />}
             onClick={() => navigate('/faculty/sessions/create')}
+            className="shrink-0"
           >
-            New Attendance Session
+            New Session
           </Button>
-        }
-      />
+        )}
+      </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div className="p-4 rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadDashboard}>
+            Retry
+          </Button>
         </div>
       )}
 
-      {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
-              <Radio className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Live Sessions</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : activeSessions.length}
-              </p>
-            </div>
+      {/* Typography-driven KPI Strip with consistent Lucide icons */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#14171A] border border-[#272A2E] rounded-2xl divide-y lg:divide-y-0 lg:divide-x divide-[#232629] overflow-hidden">
+        <div className="p-5 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#9CA3AF]">
+              Active Live
+            </p>
+            <p className="font-display text-3xl sm:text-[34px] font-bold text-[#D4FF00] tabular-nums mt-1.5 leading-none">
+              {loading ? '—' : activeSessions.length}
+            </p>
           </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Students in Roster</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : students.length}
-              </p>
-            </div>
+          <div className="w-8 h-8 rounded-lg bg-[#191F09] border border-[#D4FF00]/20 text-[#D4FF00] flex items-center justify-center shrink-0">
+            <Radio className="w-4 h-4" />
           </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Assigned Subjects</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : subjects.length}
-              </p>
-            </div>
+        </div>
+        <div className="p-5 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#9CA3AF]">
+              Students in Roster
+            </p>
+            <p className="font-display text-3xl sm:text-[34px] font-bold text-[#F5F5F5] tabular-nums mt-1.5 leading-none">
+              {loading ? '—' : students.length}
+            </p>
           </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Pending Fraud Flags</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : fraudAlerts.length}
-              </p>
-            </div>
+          <div className="w-8 h-8 rounded-lg bg-[#1D2024] border border-[#2A2E33] text-[#D4D4D8] flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4" />
           </div>
-        </Card>
+        </div>
+        <div className="p-5 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#9CA3AF]">
+              Assigned Subjects
+            </p>
+            <p className="font-display text-3xl sm:text-[34px] font-bold text-[#F5F5F5] tabular-nums mt-1.5 leading-none">
+              {loading ? '—' : subjects.length}
+            </p>
+          </div>
+          <div className="w-8 h-8 rounded-lg bg-[#1D2024] border border-[#2A2E33] text-[#D4D4D8] flex items-center justify-center shrink-0">
+            <BookOpen className="w-4 h-4" />
+          </div>
+        </div>
+        <div className="p-5 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#9CA3AF]">
+              Fraud Flags
+            </p>
+            <p
+              className={`font-display text-3xl sm:text-[34px] font-bold tabular-nums mt-1.5 leading-none ${
+                !loading && fraudAlerts.length > 0 ? 'text-[#F59E0B]' : 'text-[#F5F5F5]'
+              }`}
+            >
+              {loading ? '—' : fraudAlerts.length}
+            </p>
+          </div>
+          <div
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+              !loading && fraudAlerts.length > 0
+                ? 'bg-[#F59E0B]/12 border-[#F59E0B]/30 text-[#F59E0B]'
+                : 'bg-[#1D2024] border-[#2A2E33] text-[#D4D4D8]'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" />
+          </div>
+        </div>
       </div>
 
-      {/* Active Sessions Overview */}
-      <Card
-        title="Live & Scheduled Attendance Sessions"
-        subtitle="Manage current live classes and QR verification windows"
-      >
-        {loading ? (
-          <div className="py-8 text-center text-xs text-slate-400">Loading session schedule...</div>
-        ) : activeSessions.length === 0 ? (
-          <EmptyState
-            title="No live attendance sessions available"
-            description="You do not have any active live sessions right now."
-            actionLabel="Create Attendance Session"
-            onAction={() => navigate('/faculty/sessions/create')}
-            icon={<Radio className="w-8 h-8" />}
+      {/* Active Classroom Panel */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#272A2E] bg-[#14171A] p-6">
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 right-0 w-full sm:w-[62%] pointer-events-none"
+          style={{
+            maskImage: 'linear-gradient(to left, black 45%, transparent 100%)',
+            WebkitMaskImage: 'linear-gradient(to left, black 45%, transparent 100%)',
+          }}
+        >
+          <WireframeTerrain
+            variant="hero"
+            opacity={primaryLive ? 0.52 : 0.42}
+            className="w-full h-full"
           />
-        ) : (
-          <div className="space-y-3">
-            {activeSessions.map((session) => (
-              <div
-                key={session.id}
-                className="flex items-center justify-between p-4 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20"
-              >
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                      {session.subjectCode} - {session.subjectName}
-                    </span>
-                    <StatusBadge status={session.status} />
-                  </div>
-                  <div className="mt-1 flex items-center space-x-4 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="flex items-center space-x-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>
-                        {session.startTime} - {session.endTime}
-                      </span>
-                    </span>
-                    <span>
-                      Attended: {session.attendedCount} / {session.totalStudents}
-                    </span>
-                  </div>
+        </div>
+
+        <div className="relative z-10">
+          {loading && !primaryLive ? (
+            <div className="py-6 space-y-3">
+              <div className="h-4 w-32 rounded bg-[#25282B] animate-pulse" />
+              <div className="h-7 w-72 rounded bg-[#25282B] animate-pulse" />
+            </div>
+          ) : activeSessions.length === 0 ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-2">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#858B92]">
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>No Active Session</span>
                 </div>
-
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => navigate(`/faculty/sessions/${session.id}`)}
-                >
-                  Open QR Screen
-                </Button>
+                <h2 className="font-display text-xl font-bold text-[#F5F5F5]">
+                  Ready to start a live class
+                </h2>
+                <p className="text-xs text-[#A1A1AA]">
+                  Create a session to generate a dynamic QR code and 6-digit manual code for your students.
+                </p>
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
+              <Button
+                variant="primary"
+                size="md"
+                icon={<Plus className="w-4 h-4" />}
+                onClick={() => navigate('/faculty/sessions/create')}
+                className="shrink-0"
+              >
+                Create Session
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {activeSessions.map((session) => (
+                <div
+                  key={session.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-2 border-b border-[#25282B] last:border-b-0 last:pb-0"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs font-semibold text-[#D4FF00]">
+                        {session.subjectCode}
+                      </span>
+                      <StatusBadge status={session.status} />
+                    </div>
+                    <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F5F5] truncate">
+                      {session.subjectName}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-[#A1A1AA]">
+                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#F5F5F5]">
+                        <Clock className="w-3.5 h-3.5 text-[#D4FF00]" />
+                        {session.startTime} – {session.endTime}
+                      </span>
+                      <span className="tabular-nums">
+                        Attended:{' '}
+                        <strong className="text-[#F5F5F5]">
+                          {session.attendedCount ?? 0} /{' '}
+                          {session.eligibleCountAvailable === false || session.totalStudents === null || session.totalStudents === undefined
+                            ? 'Unavailable'
+                            : session.totalStudents}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    icon={<QrCode className="w-4 h-4" />}
+                    onClick={() => navigate(`/faculty/sessions/${session.id}`)}
+                    className="shrink-0"
+                  >
+                    Open QR Screen
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
-      {/* Grid for Roster & Fraud Summary */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Subjects & Fraud Alerts (items-start avoids stretching shorter card into empty space) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <Card
+          className="lg:col-span-6"
           title="My Assigned Subjects"
-          subtitle="Course modules assigned to your faculty profile"
+          subtitle="Courses linked to your faculty profile"
+          action={
+            <button
+              type="button"
+              onClick={() => navigate('/faculty/subjects')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4FF00] hover:underline cursor-pointer"
+            >
+              <span>Manage</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          }
         >
           {loading ? (
-            <div className="py-6 text-center text-xs text-slate-400">Loading subjects...</div>
+            <div className="py-6 space-y-2">
+              {[1, 2].map((i) => <div key={i} className="h-12 rounded-xl bg-[#1D2022] animate-pulse" />)}
+            </div>
           ) : subjects.length === 0 ? (
             <EmptyState
               title="No subjects mapped"
               description="No subject courses are mapped to your faculty account."
               actionLabel="Add Subject"
               onAction={() => navigate('/faculty/subjects/add')}
+              icon={<BookOpen className="w-5 h-5" />}
             />
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#25282B]">
               {subjects.map((sub) => (
-                <div key={sub.id} className="py-3 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {sub.code} - {sub.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Dept: {sub.department} | Sem: {sub.semester}
+                <div key={sub.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[#D4FF00]">{sub.code}</span>
+                      <p className="text-[13px] font-semibold text-[#F5F5F5] truncate">{sub.name}</p>
+                    </div>
+                    <p className="text-[11px] text-[#858B92] mt-0.5">
+                      {sub.department} · Semester {sub.semester}
                     </p>
                   </div>
                   <Button
@@ -237,43 +330,73 @@ export const FacultyDashboard = () => {
         </Card>
 
         <Card
+          className="lg:col-span-6"
           title="Suspicious Attendance Flags"
-          subtitle="Biometric & geo-fencing proxy detection alerts"
+          subtitle="Flagged biometric, GPS, device, or ML anomaly events"
+          action={
+            <button
+              type="button"
+              onClick={() => navigate('/faculty/fraud-alerts')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4FF00] hover:underline cursor-pointer"
+            >
+              <span>All Alerts</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          }
         >
           {loading ? (
-            <div className="py-6 text-center text-xs text-slate-400">Loading alerts...</div>
+            <div className="py-6 space-y-2">
+              {[1, 2].map((i) => <div key={i} className="h-14 rounded-xl bg-[#1D2022] animate-pulse" />)}
+            </div>
           ) : fraudAlerts.length === 0 ? (
             <EmptyState
               title="No proxy flags detected"
               description="No suspicious attendance attempts found in your classes."
+              icon={<ShieldAlert className="w-5 h-5" />}
             />
           ) : (
-            <div className="space-y-3">
-              {fraudAlerts.map((alert) => (
-                <div
-                  key={alert.id}
-                  className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/30 dark:bg-amber-950/20 flex items-center justify-between"
-                >
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {alert.studentName} ({alert.studentRoll})
-                      </span>
-                      <StatusBadge status={alert.severity} />
+            <div className="divide-y divide-[#25282B]">
+              {fraudAlerts.slice(0, 5).map((alert, index) => {
+                if (!alert || typeof alert !== 'object') return null;
+                const rawType =
+                  alert.anomalyType ||
+                  alert.triggeredRules?.[0]?.ruleCode ||
+                  (alert.mlAnomalyLabel === 'ANOMALOUS' ? 'ML_ANOMALY_DETECTED' : null) ||
+                  alert.fraudStatus ||
+                  alert.decision ||
+                  'SECURITY_ALERT';
+                const formattedType = String(rawType).trim().replace(/_/g, ' ') || 'Security Alert';
+                const badgeStatus = alert.severity || alert.riskLevel || alert.fraudStatus || 'PENDING';
+                const alertId = alert.id ?? alert.assessmentId ?? index;
+                return (
+                  <div key={alertId} className="py-3 flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-[13px] font-semibold text-[#F5F5F5] truncate">
+                        {alert.studentName || 'Student'}{' '}
+                        {alert.studentRoll ? (
+                          <span className="font-mono text-[11px] font-normal text-[#9CA3AF]">
+                            ({alert.studentRoll})
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="text-[11px] text-[#F59E0B] truncate">
+                        {formattedType}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                      Type: {alert.anomalyType.replace(/_/g, ' ')}
-                    </p>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <StatusBadge status={badgeStatus} />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => navigate(`/faculty/fraud-alerts/${alertId}`)}
+                      >
+                        Investigate
+                      </Button>
+                    </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => navigate(`/faculty/fraud-alerts/${alert.id}`)}
-                  >
-                    Investigate
-                  </Button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>

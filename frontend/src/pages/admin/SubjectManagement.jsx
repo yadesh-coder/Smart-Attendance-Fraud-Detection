@@ -68,15 +68,15 @@ export const SubjectManagement = () => {
     },
     {
       header: 'Semester',
-      cell: (s) => <span>Semester {s.semester}</span>,
+      cell: (s) => <span>{s.semester ? `Semester ${s.semester}` : 'N/A'}</span>,
     },
     {
       header: 'Academic Year',
-      cell: (s) => <span>{s.academicYear || '2025-2026'}</span>,
+      cell: (s) => <span>{s.academicYear || 'N/A'}</span>,
     },
     {
       header: 'Section',
-      cell: (s) => <span>{s.section || 'A'}</span>,
+      cell: (s) => <span>{s.section || 'N/A'}</span>,
     },
     {
       header: 'Status',
@@ -88,7 +88,7 @@ export const SubjectManagement = () => {
         <Button
           variant="ghost"
           size="sm"
-          icon={<Eye className="w-3.5 h-3.5 text-blue-600" />}
+          icon={<Eye className="w-3.5 h-3.5 text-[#D4FF00]" />}
           onClick={() => navigate(`/admin/subjects/${s.id}`)}
         >
           View
@@ -111,23 +111,13 @@ export const SubjectManagement = () => {
             value={deptFilter}
             onChange={setDeptFilter}
             label="All Depts"
-            options={[
-              { label: 'CSE', value: 'CSE' },
-              { label: 'IT', value: 'IT' },
-              { label: 'ECE', value: 'ECE' },
-              { label: 'ME', value: 'ME' },
-            ]}
+            options={Array.from(new Set(subjects.map((s) => s.department).filter(Boolean))).map((d) => ({ label: d, value: d }))}
           />
           <Filter
             value={semesterFilter}
             onChange={setSemesterFilter}
             label="All Semesters"
-            options={[
-              { label: 'Sem 1', value: '1' },
-              { label: 'Sem 2', value: '2' },
-              { label: 'Sem 3', value: '3' },
-              { label: 'Sem 4', value: '4' },
-            ]}
+            options={Array.from(new Set(subjects.map((s) => s.semester).filter(Boolean))).sort().map((sem) => ({ label: `Sem ${sem}`, value: String(sem) }))}
           />
         </div>
       </div>

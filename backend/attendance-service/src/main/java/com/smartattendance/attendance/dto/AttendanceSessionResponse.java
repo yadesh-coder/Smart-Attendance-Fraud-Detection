@@ -20,10 +20,13 @@ public class AttendanceSessionResponse {
     private Double latitude;
     private Double longitude;
     private Double allowedRadiusMeters;
+    private Double locationAccuracyMeters;
+    private String locationSource;
     private LocalDateTime qrExpiresAt;
     private LocalDateTime createdAt;
     private Integer attendedCount;
     private Integer totalStudents;
+    private Boolean eligibleCountAvailable;
 
     public AttendanceSessionResponse() {}
 
@@ -183,6 +186,22 @@ public class AttendanceSessionResponse {
         this.allowedRadiusMeters = allowedRadiusMeters;
     }
 
+    public Double getLocationAccuracyMeters() {
+        return locationAccuracyMeters;
+    }
+
+    public void setLocationAccuracyMeters(Double locationAccuracyMeters) {
+        this.locationAccuracyMeters = locationAccuracyMeters;
+    }
+
+    public String getLocationSource() {
+        return locationSource;
+    }
+
+    public void setLocationSource(String locationSource) {
+        this.locationSource = locationSource;
+    }
+
     public LocalDateTime getQrExpiresAt() {
         return qrExpiresAt;
     }
@@ -213,5 +232,13 @@ public class AttendanceSessionResponse {
 
     public void setTotalStudents(Integer totalStudents) {
         this.totalStudents = totalStudents;
+    }
+
+    public Boolean getEligibleCountAvailable() {
+        return eligibleCountAvailable;
+    }
+
+    public void setEligibleCountAvailable(Boolean eligibleCountAvailable) {
+        this.eligibleCountAvailable = eligibleCountAvailable;
     }
 }

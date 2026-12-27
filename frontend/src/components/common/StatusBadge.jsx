@@ -1,45 +1,37 @@
 import React from 'react';
 
-export const StatusBadge = ({ status, label, size = 'sm' }) => {
-  const displayLabel = label || status.replace(/_/g, ' ');
+export const StatusBadge = ({ status, className = '' }) => {
+  const s = String(status || 'UNKNOWN').toUpperCase();
 
-  const getStyle = (s) => {
-    switch (s.toUpperCase()) {
-      case 'ACTIVE':
-      case 'VERIFIED':
-      case 'REGISTERED':
-      case 'PRESENT':
-      case 'COMPLETED':
-      case 'LOW':
-        return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800';
+  let styles = 'bg-[#1D2022] text-[#A1A1AA] border-[#303236]';
+  let dot = null;
+  let label = s.replace(/_/g, ' ');
 
-      case 'LIVE':
-      case 'MEDIUM':
-      case 'PENDING':
-        return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border-amber-200 dark:border-amber-800';
-
-      case 'INACTIVE':
-      case 'FAILED':
-      case 'UNRECOGNIZED':
-      case 'ABSENT':
-      case 'HIGH':
-      case 'CRITICAL':
-      case 'FLAGGED':
-        return 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border-rose-200 dark:border-rose-800';
-
-      default:
-        return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700';
-    }
-  };
-
-  const sizeClass = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
+  if (['LIVE', 'ACTIVE'].includes(s)) {
+    styles = 'bg-[#D4FF00]/12 text-[#D4FF00] border-[#D4FF00]/35';
+    dot = <span className="w-1.5 h-1.5 rounded-full bg-[#D4FF00] animate-pulse shrink-0" />;
+  } else if (['PRESENT', 'VERIFIED', 'SAFE', 'COMPLETED', 'FACE_MATCH', 'DEVICE_RECOGNIZED', 'LOCATION_VALID', 'QR_VALID', 'RESOLVED'].includes(s)) {
+    styles = 'bg-[#4ADE80]/12 text-[#4ADE80] border-[#4ADE80]/30';
+  } else if (['SUSPICIOUS', 'WARNING', 'MEDIUM', 'PENDING_REVIEW', 'NEW_DEVICE', 'REVIEW'].includes(s)) {
+    styles = 'bg-[#F59E0B]/12 text-[#F59E0B] border-[#F59E0B]/30';
+  } else if (['ABSENT'].includes(s)) {
+    styles = 'bg-[#F87171]/10 text-[#F87171]/90 border-[#F87171]/25';
+  } else if (['REJECTED', 'CRITICAL', 'HIGH', 'FAILED', 'FACE_MISMATCH', 'DEVICE_MISMATCH', 'LOCATION_OUTSIDE_RADIUS', 'FRAUD'].includes(s)) {
+    styles = 'bg-[#F87171]/15 text-[#F87171] border-[#F87171]/40';
+  } else if (['PENDING', 'SCHEDULED', 'CREATED', 'IN_PROGRESS'].includes(s)) {
+    styles = 'bg-[#60A5FA]/12 text-[#60A5FA] border-[#60A5FA]/30';
+  } else if (['CLOSED', 'EXPIRED', 'INACTIVE', 'CANCELLED'].includes(s)) {
+    styles = 'bg-[#1D2022] text-[#858B92] border-[#303236]';
+  } else if (['NOT_ATTEMPTED', 'NOT_AVAILABLE', 'UNAVAILABLE'].includes(s)) {
+    styles = 'bg-[#1D2022] text-[#858B92] border-[#272A2E]';
+  }
 
   return (
-    <span className={`inline-flex items-center font-medium rounded-md border tracking-tight uppercase ${sizeClass} ${getStyle(status)}`}>
-      {status === 'LIVE' && (
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5 animate-pulse" />
-      )}
-      {displayLabel}
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold tracking-wide border whitespace-nowrap ${styles} ${className}`}
+    >
+      {dot}
+      <span>{label}</span>
     </span>
   );
 };

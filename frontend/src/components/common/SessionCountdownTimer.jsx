@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 
 export const SessionCountdownTimer = ({
@@ -13,8 +13,10 @@ export const SessionCountdownTimer = ({
 }) => {
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [isExpired, setIsExpired] = useState(false);
+  const expiredFiredRef = useRef(false);
 
   useEffect(() => {
+    expiredFiredRef.current = false;
     const parseTargetEpoch = () => {
       // 1. Try absolute ISO string endAt or expiresAt (e.g. "2026-09-22T22:52:12+05:30")
       const isoTarget = endAt || expiresAt;
@@ -52,12 +54,14 @@ export const SessionCountdownTimer = ({
       if (diffSec <= 0) {
         setRemainingSeconds(0);
         setIsExpired(true);
-        if (onExpire && !isExpired) {
+        if (onExpire && !expiredFiredRef.current) {
+          expiredFiredRef.current = true;
           onExpire();
         }
       } else {
         setRemainingSeconds(diffSec);
         setIsExpired(false);
+        expiredFiredRef.current = false;
       }
     };
 
@@ -65,7 +69,7 @@ export const SessionCountdownTimer = ({
     const interval = setInterval(updateTimer, 1000);
 
     return () => clearInterval(interval);
-  }, [expiresAt, endTime, sessionDate, status]);
+  }, [endAt, expiresAt, endTime, sessionDate, status, onExpire]);
 
   if (status === 'CLOSED' || status === 'COMPLETED' || isExpired || (remainingSeconds !== null && remainingSeconds <= 0)) {
     return (
@@ -102,10 +106,10 @@ export const SessionCountdownTimer = ({
         className={`inline-flex items-center space-x-2 rounded-xl font-mono border transition-all ${sizeClasses} ${
           isWarning
             ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 animate-pulse'
-            : 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+            : 'bg-[#191F09] border-[#D4FF00]/25 text-[#D4FF00]'
         }`}
       >
-        <Clock className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+        <Clock className="w-4 h-4 shrink-0 text-[#D4FF00]" />
         <span>{formattedTime}</span>
       </div>
     </div>

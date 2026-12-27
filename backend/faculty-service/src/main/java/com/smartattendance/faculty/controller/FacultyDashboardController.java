@@ -1,5 +1,6 @@
 package com.smartattendance.faculty.controller;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,78 +16,86 @@ public class FacultyDashboardController {
 
     private final JdbcTemplate jdbcTemplate;
 
+    @Value("${db.schema.prefix:}")
+    private String dbSchemaPrefix = "";
+
     public FacultyDashboardController(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    private String schema(String base) {
+        String p = dbSchemaPrefix != null ? dbSchemaPrefix.replaceAll("[^a-zA-Z0-9_]", "") : "";
+        return p + base;
+    }
+
     @GetMapping("/analytics")
     public ResponseEntity<Map<String, Object>> getAnalytics() {
+        org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(FacultyDashboardController.class);
         String email = getAuthenticatedUserEmail();
-        long totalClasses = 0;
-        long totalProxies = 0;
-        long verifiedAttendanceCount = 0;
-        long failedVerificationCount = 0;
-        long totalRecords = 0;
-        double avgAttendanceRate = 0.0;
+        Long totalClasses = null;
+        Long totalProxies = null;
+        Long verifiedAttendanceCount = null;
+        Long failedVerificationCount = null;
+        Long totalRecords = null;
+        Double avgAttendanceRate = null;
+
+        String attDb = schema("attendance_db");
+        String facDb = schema("attendance_faculty_db");
+        String fraudDb = schema("attendance_fraud_db");
 
         try {
-            Long cCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_db.attendance_sessions s " +
-                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+            totalClasses = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + attDb + ".attendance_sessions s " +
+                "JOIN " + facDb + ".faculty f ON s.faculty_user_id = f.user_id " +
                 "WHERE LOWER(f.email) = LOWER(?)", Long.class, email);
-            if (cCnt != null) totalClasses = cCnt;
         } catch (Exception e) {
-            // Ignore if schema unreachable
+            log.warn("Faculty analytics: failed to query totalClasses ({})", e.getClass().getSimpleName());
         }
 
         try {
-            Long pCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_fraud_db.fraud_assessments fa " +
-                "JOIN attendance_db.attendance_sessions s ON fa.session_id COLLATE utf8mb4_0900_ai_ci = s.session_id COLLATE utf8mb4_0900_ai_ci " +
-                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+            totalProxies = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + fraudDb + ".fraud_assessments fa " +
+                "JOIN " + attDb + ".attendance_sessions s ON fa.session_id COLLATE utf8mb4_0900_ai_ci = s.session_id COLLATE utf8mb4_0900_ai_ci " +
+                "JOIN " + facDb + ".faculty f ON s.faculty_user_id = f.user_id " +
                 "WHERE LOWER(f.email) = LOWER(?) AND fa.decision IN ('SUSPICIOUS', 'REJECTED')", Long.class, email);
-            if (pCnt != null) totalProxies = pCnt;
         } catch (Exception e) {
-            // Ignore if schema unreachable
+            log.warn("Faculty analytics: failed to query totalProxies ({})", e.getClass().getSimpleName());
         }
 
         try {
-            Long vCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_db.attendance_records r " +
-                "JOIN attendance_db.attendance_sessions s ON r.session_id = s.session_id " +
-                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+            verifiedAttendanceCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + attDb + ".attendance_records r " +
+                "JOIN " + attDb + ".attendance_sessions s ON r.session_id = s.session_id " +
+                "JOIN " + facDb + ".faculty f ON s.faculty_user_id = f.user_id " +
                 "WHERE LOWER(f.email) = LOWER(?) AND r.attendance_status = 'PRESENT'", Long.class, email);
-            if (vCnt != null) verifiedAttendanceCount = vCnt;
         } catch (Exception e) {
-            // Ignore if schema unreachable
+            log.warn("Faculty analytics: failed to query verifiedAttendanceCount ({})", e.getClass().getSimpleName());
         }
 
         try {
-            Long fCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_db.attendance_records r " +
-                "JOIN attendance_db.attendance_sessions s ON r.session_id = s.session_id " +
-                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+            failedVerificationCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + attDb + ".attendance_records r " +
+                "JOIN " + attDb + ".attendance_sessions s ON r.session_id = s.session_id " +
+                "JOIN " + facDb + ".faculty f ON s.faculty_user_id = f.user_id " +
                 "WHERE LOWER(f.email) = LOWER(?) AND r.attendance_status IN ('REJECTED', 'FAILED')", Long.class, email);
-            if (fCnt != null) failedVerificationCount = fCnt;
         } catch (Exception e) {
-            // Ignore if schema unreachable
+            log.warn("Faculty analytics: failed to query failedVerificationCount ({})", e.getClass().getSimpleName());
         }
 
         try {
-            Long tCnt = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM attendance_db.attendance_records r " +
-                "JOIN attendance_db.attendance_sessions s ON r.session_id = s.session_id " +
-                "JOIN attendance_faculty_db.faculty f ON s.faculty_user_id = f.user_id " +
+            totalRecords = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + attDb + ".attendance_records r " +
+                "JOIN " + attDb + ".attendance_sessions s ON r.session_id = s.session_id " +
+                "JOIN " + facDb + ".faculty f ON s.faculty_user_id = f.user_id " +
                 "WHERE LOWER(f.email) = LOWER(?)", Long.class, email);
-            if (tCnt != null) totalRecords = tCnt;
         } catch (Exception e) {
-            // Ignore if schema unreachable
+            log.warn("Faculty analytics: failed to query totalRecords ({})", e.getClass().getSimpleName());
         }
 
-        if (totalRecords > 0) {
-            avgAttendanceRate = Math.round((verifiedAttendanceCount * 100.0 / totalRecords) * 10.0) / 10.0;
-        } else {
-            avgAttendanceRate = 0.0;
+        if (totalRecords != null && verifiedAttendanceCount != null) {
+            avgAttendanceRate = totalRecords > 0
+                    ? Math.round((verifiedAttendanceCount * 100.0 / totalRecords) * 10.0) / 10.0
+                    : 0.0;
         }
 
         Map<String, Object> res = new HashMap<>();
@@ -103,13 +112,13 @@ public class FacultyDashboardController {
     @GetMapping("/fraud-alerts")
     public ResponseEntity<List<Map<String, Object>>> getFraudAlerts() {
         String email = getAuthenticatedUserEmail();
-        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, email));
+        return ResponseEntity.ok(FraudAlertQueryHelper.findAlerts(jdbcTemplate, email, dbSchemaPrefix));
     }
 
     @GetMapping("/fraud-alerts/{id}")
     public ResponseEntity<Map<String, Object>> getFraudAlertById(@PathVariable String id) {
         String email = getAuthenticatedUserEmail();
-        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, email);
+        Map<String, Object> record = FraudAlertQueryHelper.findAlertById(jdbcTemplate, id, email, dbSchemaPrefix);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }

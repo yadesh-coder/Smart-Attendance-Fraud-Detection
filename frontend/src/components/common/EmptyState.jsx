@@ -1,25 +1,30 @@
 import React from 'react';
-import { FolderOpen } from 'lucide-react';
+import { Inbox } from 'lucide-react';
 import { Button } from './Button';
 
 export const EmptyState = ({
-  title,
-  description = 'There are no records to display at this time.',
   icon,
+  title = 'No data found',
+  description = 'There are no records matching your criteria right now.',
   actionLabel,
   onAction,
+  className = '',
 }) => {
   return (
-    <div className="flex flex-col items-center justify-center p-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
-      <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 rounded-full text-indigo-600 dark:text-indigo-400 mb-3">
-        {icon || <FolderOpen className="w-8 h-8" />}
+    <div
+      className={`flex flex-col items-center justify-center p-10 text-center bg-[#17191B] border border-dashed border-[#303236] rounded-2xl ${className}`}
+    >
+      <div className="p-3 rounded-xl bg-[#1D2022] border border-[#303236] text-[#858B92] mb-3">
+        {icon || <Inbox className="w-6 h-6" />}
       </div>
-      <h4 className="text-base font-semibold text-slate-800 dark:text-slate-200">{title}</h4>
-      {description && <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1 mb-4">{description}</p>}
+      <h4 className="font-display text-sm font-semibold text-[#F5F5F5]">{title}</h4>
+      <p className="text-xs text-[#858B92] mt-1 max-w-sm leading-relaxed">{description}</p>
       {actionLabel && onAction && (
-        <Button variant="outline" size="sm" onClick={onAction}>
-          {actionLabel}
-        </Button>
+        <div className="mt-4">
+          <Button variant="primary" size="sm" onClick={onAction}>
+            {actionLabel}
+          </Button>
+        </div>
       )}
     </div>
   );

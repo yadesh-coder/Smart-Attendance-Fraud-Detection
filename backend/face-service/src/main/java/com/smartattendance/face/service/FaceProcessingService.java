@@ -2,6 +2,8 @@ package com.smartattendance.face.service;
 
 import com.smartattendance.face.dto.FaceEnrollmentResponse;
 import com.smartattendance.face.exception.FaceProcessingException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -20,17 +22,26 @@ import java.util.Map;
 public class FaceProcessingService {
 
     private static final double SIMILARITY_THRESHOLD = 0.82;
-    private static final String ML_SERVICE_URL = "http://localhost:8090/api/ml/face/embedding";
+    private static final String DEFAULT_ML_FACE_URL = "http://127.0.0.1:8090/api/ml/face/embedding";
 
     private final StudentServiceClient studentServiceClient;
     private final AttendanceServiceClient attendanceServiceClient;
     private final RestTemplate restTemplate;
+    private final String mlFaceUrl;
 
     public FaceProcessingService(StudentServiceClient studentServiceClient,
                                  AttendanceServiceClient attendanceServiceClient) {
+        this(studentServiceClient, attendanceServiceClient, DEFAULT_ML_FACE_URL);
+    }
+
+    @Autowired
+    public FaceProcessingService(StudentServiceClient studentServiceClient,
+                                 AttendanceServiceClient attendanceServiceClient,
+                                 @Value("${ml.service.face-url:" + DEFAULT_ML_FACE_URL + "}") String mlFaceUrl) {
         this.studentServiceClient = studentServiceClient;
         this.attendanceServiceClient = attendanceServiceClient;
         this.restTemplate = new RestTemplate();
+        this.mlFaceUrl = (mlFaceUrl != null && !mlFaceUrl.isBlank()) ? mlFaceUrl : DEFAULT_ML_FACE_URL;
     }
 
     public FaceEnrollmentResponse processFaceEnrollment(MultipartFile file, String frameBase64, String studentEmail, String bearerToken) {
@@ -67,7 +78,7 @@ public class FaceProcessingService {
         }
 
         String templateReference = serializeEmbedding(embedding);
-        boolean registered = studentServiceClient.registerFaceTemplate(templateReference, bearerToken);
+        boolean registered = studentServiceClient.registerFaceTemplate(studentEmail, templateReference, bearerToken);
         if (!registered) {
             throw new FaceProcessingException("Failed to persist face template to Student database.", HttpStatus.INTERNAL_SERVER_ERROR);
         }
@@ -107,7 +118,7 @@ public class FaceProcessingService {
 
         List<Double> meanEmbedding = computeMeanEmbedding(embeddings);
         String templateReference = serializeEmbedding(meanEmbedding);
-        boolean registered = studentServiceClient.registerFaceTemplate(templateReference, bearerToken);
+        boolean registered = studentServiceClient.registerFaceTemplate(studentEmail, templateReference, bearerToken);
         if (!registered) {
             throw new FaceProcessingException("Failed to persist face template to Student database.", HttpStatus.INTERNAL_SERVER_ERROR);
         }
@@ -150,7 +161,18 @@ public class FaceProcessingService {
         String requestId = "REQ_" + java.util.UUID.randomUUID().toString().substring(0, 8);
 
         // 1. Fetch authenticated student's stored face enrollment from STUDENT-SERVICE
-        Map<String, Object> stored = studentServiceClient.getStoredFaceTemplate(bearerToken);
+        Map<String, Object> stored = studentServiceClient.getStoredFaceTemplate(studentEmail, bearerToken);
+        if (stored != null && (Boolean.TRUE.equals(stored.get("serviceUnavailable")) || "SERVICE_UNAVAILABLE".equals(stored.get("status")))) {
+            recordFaceSignalIfSession(sessionId, attemptId, studentUserId, "SERVICE_UNAVAILABLE", bearerToken);
+            return Map.of(
+                "status", "SERVICE_UNAVAILABLE",
+                "verified", false,
+                "isMatch", false,
+                "similarity", 0.0,
+                "serviceUnavailable", true,
+                "message", "Face enrollment service is temporarily unavailable. Please retry in a moment."
+            );
+        }
         Object enrolledObj = stored != null ? stored.get("enrolled") : null;
         boolean isEnrolled = Boolean.TRUE.equals(enrolledObj) || "COMPLETED".equals(stored != null ? stored.get("status") : null);
 
@@ -324,14 +346,14 @@ public class FaceProcessingService {
             Map<String, String> body = Map.of("image", imageB64);
             HttpEntity<Map<String, String>> request = new HttpEntity<>(body, headers);
 
-            ResponseEntity<Map> response = restTemplate.postForEntity(ML_SERVICE_URL, request, Map.class);
+            ResponseEntity<Map> response = restTemplate.postForEntity(mlFaceUrl, request, Map.class);
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> resBody = (Map<String, Object>) response.getBody();
                 return resBody;
             }
         } catch (Exception e) {
-            System.err.println("Error calling ML service ArcFace endpoint (http://localhost:8090/api/ml/face/embedding): " + e.getMessage());
+            System.err.println("Error calling ML service ArcFace endpoint (" + mlFaceUrl + "): " + e.getMessage());
         }
         return Map.of("status", "SERVICE_UNAVAILABLE", "verified", false, "facesDetected", 0, "message", "ML face recognition service is currently unavailable.");
     }

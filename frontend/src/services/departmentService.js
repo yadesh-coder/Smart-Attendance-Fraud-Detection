@@ -1,14 +1,22 @@
 import { apiClient } from './apiClient';
 
 export const departmentService = {
-  async getDepartments() {
+  async getDepartments(options = {}) {
     try {
-      const data = await apiClient.get('/api/departments');
+      const data = await apiClient.getCached('/api/departments', {
+        staleTimeMs: apiClient.CACHE_TTL.DEPARTMENTS,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       if (Array.isArray(data)) return data;
       return [];
     } catch {
       try {
-        const fallback = await apiClient.get('/api/admin/departments');
+        const fallback = await apiClient.getCached('/api/admin/departments', {
+          staleTimeMs: apiClient.CACHE_TTL.DEPARTMENTS,
+          forceRefresh: options.forceRefresh,
+          signal: options.signal,
+        });
         if (Array.isArray(fallback)) return fallback;
         return [];
       } catch {

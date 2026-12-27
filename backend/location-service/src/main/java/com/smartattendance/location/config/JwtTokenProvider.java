@@ -12,11 +12,11 @@ import java.nio.charset.StandardCharsets;
 @Component
 public class JwtTokenProvider {
 
-    @Value("${jwt.secret:smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum}")
+    @Value("${jwt.secret}")
     private String jwtSecret;
 
     private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+        byte[] kb = jwtSecret != null ? jwtSecret.getBytes(StandardCharsets.UTF_8) : new byte[0]; if (kb.length < 32) { throw new IllegalStateException("JWT_SECRET must be at least 32 bytes."); } return Keys.hmacShaKeyFor(kb);
     }
 
     public boolean validateToken(String token) {

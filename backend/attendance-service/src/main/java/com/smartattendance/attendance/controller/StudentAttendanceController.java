@@ -54,6 +54,11 @@ public class StudentAttendanceController {
     @GetMapping("/sessions/by-code/{sessionId}")
     public ResponseEntity<AttendanceSessionResponse> getSessionByCode(@PathVariable String sessionId) {
         AttendanceSessionResponse response = attendanceService.getSessionBySessionId(sessionId);
+        // Strip classroom GPS coordinates from student-facing lookup; location checks run server-side only.
+        response.setLatitude(null);
+        response.setLongitude(null);
+        response.setLocationAccuracyMeters(null);
+        response.setLocationSource(null);
         return ResponseEntity.ok(response);
     }
 

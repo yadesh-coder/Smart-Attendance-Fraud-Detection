@@ -228,6 +228,20 @@ export const FacultyManagement = () => {
       accessorKey: 'department',
     },
     {
+      header: 'Assigned Subjects',
+      accessorKey: 'assignedSubjectsCount',
+      cell: (f) => {
+        if (typeof f.assignedSubjectsCount !== 'number') {
+          return <span className="text-xs text-slate-400 italic">Unavailable</span>;
+        }
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/25">
+            {f.assignedSubjectsCount}
+          </span>
+        );
+      },
+    },
+    {
       header: 'Status',
       cell: (f) => <StatusBadge status={f.status} />,
     },
@@ -238,7 +252,7 @@ export const FacultyManagement = () => {
           <Button
             variant="ghost"
             size="sm"
-            icon={<Eye className="w-3.5 h-3.5 text-blue-600" />}
+            icon={<Eye className="w-3.5 h-3.5 text-[#D4FF00]" />}
             onClick={() => navigate(`/admin/faculty/${f.id}`)}
           >
             View

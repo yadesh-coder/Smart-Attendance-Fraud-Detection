@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -18,6 +18,8 @@ export const SessionDetails = () => {
   const [session, setSession] = useState(null);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [participantsLoading, setParticipantsLoading] = useState(false);
+  const [participantsError, setParticipantsError] = useState(null);
   const [error, setError] = useState(null);
 
   // Operation loading states
@@ -30,60 +32,143 @@ export const SessionDetails = () => {
   // Dynamic session QR state returned from backend
   const [qrTokenData, setQrTokenData] = useState({});
 
-  const fetchSessionData = async () => {
-    if (!id) return;
-    setLoading(true);
-    setError(null);
+  const isMountedRef = useRef(true);
+  const sessionReqSeqRef = useRef(0);
+  const participantReqSeqRef = useRef(0);
+  const sessionAbortRef = useRef(null);
+  const participantAbortRef = useRef(null);
+  const participantInFlightRef = useRef(false);
+
+  const loadParticipants = useCallback(async ({ silent = false } = {}) => {
+    if (!id || participantInFlightRef.current) return;
+    if (participantAbortRef.current) participantAbortRef.current.abort();
+    const controller = new AbortController();
+    participantAbortRef.current = controller;
+    participantInFlightRef.current = true;
+    const reqId = ++participantReqSeqRef.current;
+
+    if (!silent && isMountedRef.current) {
+      setParticipantsLoading(true);
+      setParticipantsError(null);
+    }
     try {
-      let sessionRes = await facultyService.getSessionById(id);
-      if (!sessionRes) {
-        sessionRes = await attendanceService.getSession(id);
+      const list = await facultyService.getSessionParticipants(id, {
+        signal: controller.signal,
+        throwOnError: true,
+      });
+      if (!isMountedRef.current || controller.signal.aborted || reqId !== participantReqSeqRef.current) return;
+      setRecords(list || []);
+      setParticipantsError(null);
+    } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || !isMountedRef.current || reqId !== participantReqSeqRef.current) return;
+      if (!silent) {
+        setParticipantsError(err?.message || 'Unable to load session participants.');
       }
-      let recordsRes = await facultyService.getSessionAttendanceRecords(id);
-      if (!recordsRes || recordsRes.length === 0) {
-        recordsRes = await attendanceService.getSessionAttendanceRecords(id);
+    } finally {
+      if (reqId === participantReqSeqRef.current) {
+        participantInFlightRef.current = false;
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setParticipantsLoading(false);
+        }
+      }
+    }
+  }, [id]);
+
+  const fetchSessionData = useCallback(async () => {
+    if (!id) return;
+    if (sessionAbortRef.current) sessionAbortRef.current.abort();
+    const controller = new AbortController();
+    sessionAbortRef.current = controller;
+    const reqId = ++sessionReqSeqRef.current;
+
+    // Show full-page loader ONLY when we have no session data yet.
+    if (isMountedRef.current) {
+      setLoading((prev) => (prev ? true : false));
+      setError(null);
+    }
+
+    // Load participants independently in parallel so they never block essential session & QR display.
+    loadParticipants({ silent: false });
+
+    try {
+      const sessionRes = await facultyService.getSessionById(id, {
+        signal: controller.signal,
+        throwOnError: true,
+      });
+      if (!isMountedRef.current || controller.signal.aborted || reqId !== sessionReqSeqRef.current) return;
+
+      if (!sessionRes) {
+        setError('Attendance session not found.');
+        setSession(null);
+        return;
       }
 
       setSession(sessionRes);
-      setRecords(recordsRes || []);
-
-      if (sessionRes) {
-        const qrVal = (sessionRes).qrData || (sessionRes).qrToken || (sessionRes).sessionId;
-        const tokVal = (sessionRes).qrToken || (sessionRes).sessionToken || sessionRes.id;
-        const expVal = (sessionRes).qrExpiresAt || (sessionRes).expiresAt;
-        setQrTokenData({
-          token: tokVal,
-          qrData: qrVal,
-          expiresAt: expVal,
-        });
-      }
+      const qrVal = sessionRes.qrData || sessionRes.qrToken || sessionRes.sessionId;
+      const tokVal = sessionRes.qrToken || sessionRes.sessionToken || sessionRes.id;
+      const expVal = sessionRes.qrExpiresAt || sessionRes.expiresAt;
+      setQrTokenData({
+        token: tokVal,
+        qrData: qrVal,
+        expiresAt: expVal,
+      });
     } catch (err) {
-      setError('Unable to load session details.');
+      if (err?.name === 'AbortError' || controller.signal.aborted || !isMountedRef.current || reqId !== sessionReqSeqRef.current) return;
+      const msg = err?.status === 408
+        ? 'Request timed out while loading session details. Please try again.'
+        : err?.status === 401
+        ? 'Your session has expired. Please sign in again.'
+        : err?.status === 403
+        ? 'You do not have access to this attendance session.'
+        : err?.status === 404
+        ? 'Attendance session not found.'
+        : err?.message || 'Unable to load session details.';
+      setError(msg);
     } finally {
-      setLoading(false);
+      if (reqId === sessionReqSeqRef.current && isMountedRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  };
+  }, [id, loadParticipants]);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    setSession(null);
+    setRecords([]);
+    setLoading(true);
+    setError(null);
     fetchSessionData();
-  }, [id]);
+    return () => {
+      isMountedRef.current = false;
+      if (sessionAbortRef.current) sessionAbortRef.current.abort();
+      if (participantAbortRef.current) participantAbortRef.current.abort();
+      participantInFlightRef.current = false;
+    };
+  }, [id, fetchSessionData]);
 
   useEffect(() => {
-    let intervalId = null;
-    if (id && session && (session.status === 'LIVE' || session.status === 'ACTIVE')) {
-      intervalId = setInterval(() => {
-        facultyService.getSessionParticipants(id).then((participants) => {
-          if (participants && participants.length > 0) {
-            setRecords(participants);
-          }
-        });
-      }, 5000);
+    if (!id || !session || (session.status !== 'LIVE' && session.status !== 'ACTIVE')) {
+      return undefined;
     }
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadParticipants({ silent: true });
+      }
+    }, 8000);
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadParticipants({ silent: true });
+      }
+    };
+    window.addEventListener('focus', handleVisible);
+    document.addEventListener('visibilitychange', handleVisible);
 
     return () => {
-      if (intervalId) clearInterval(intervalId);
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisible);
+      document.removeEventListener('visibilitychange', handleVisible);
     };
-  }, [id, session?.status]);
+  }, [id, session?.status, loadParticipants]);
 
   const handleStartSession = async () => {
     if (!id) return;
@@ -265,7 +350,11 @@ export const SessionDetails = () => {
                   <div className="mt-1 flex items-center space-x-3">
                     <StatusBadge status={session.status} />
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                      {session.attendedCount || 0} / {session.totalStudents || 0} Scanned
+                      {session.attendedCount ?? 0} /{' '}
+                      {session.eligibleCountAvailable === false || session.totalStudents === null || session.totalStudents === undefined
+                        ? 'Unavailable'
+                        : session.totalStudents}{' '}
+                      Scanned
                     </span>
                   </div>
                 </div>
@@ -297,12 +386,28 @@ export const SessionDetails = () => {
 
               {/* Attendance Scans Table */}
               <div>
-                <h4 className="font-bold text-slate-900 dark:text-slate-100 mb-3 flex items-center space-x-2">
-                  <Users className="w-4 h-4 text-blue-500" />
-                  <span>Session Participants ({records.length} Entered)</span>
-                </h4>
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="font-bold text-slate-900 dark:text-slate-100 flex items-center space-x-2">
+                    <Users className="w-4 h-4 text-[#D4FF00]" />
+                    <span>Session Participants ({records.length} Entered)</span>
+                  </h4>
+                  {participantsLoading && (
+                    <span className="text-[11px] text-slate-400">Refreshing participants...</span>
+                  )}
+                </div>
 
-                {records.length === 0 ? (
+                {participantsError ? (
+                  <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between">
+                    <span>{participantsError}</span>
+                    <Button variant="outline" size="sm" onClick={() => loadParticipants({ silent: false })}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : participantsLoading && records.length === 0 ? (
+                  <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-slate-400 text-xs">
+                    Loading participants...
+                  </div>
+                ) : records.length === 0 ? (
                   <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-slate-400 text-xs">
                     No student participants entered this session yet.
                   </div>

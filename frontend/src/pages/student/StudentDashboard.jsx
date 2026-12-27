@@ -1,15 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { EmptyState } from '../../components/common/EmptyState';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { LiveSessionCard } from '../../components/student/LiveSessionCard';
+import { WireframeTerrain } from '../../components/brand/WireframeTerrain';
 import { useAuth } from '../../context/AuthContext';
 import { useVerification } from '../../context/VerificationContext';
 import { studentService } from '../../services/studentService';
-import { Radio, CalendarCheck, ShieldAlert, GraduationCap, ArrowRight, UserCheck, Lock, AlertCircle, RefreshCw } from 'lucide-react';
+import {
+  Radio,
+  CalendarCheck,
+  ArrowRight,
+  UserCheck,
+  AlertCircle,
+  RefreshCw,
+  Clock,
+  ScanFace,
+  Smartphone,
+  QrCode,
+  KeyRound,
+  ChevronRight,
+  ChevronLeft,
+} from 'lucide-react';
 
 export const StudentDashboard = () => {
   const navigate = useNavigate();
@@ -24,6 +38,15 @@ export const StudentDashboard = () => {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [calendarMonth, setCalendarMonth] = useState(null);
+
+  const isMountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const abortControllerRef = useRef(null);
+  const requestSeqRef = useRef(0);
+  const userSetupFlagRef = useRef(user?.isFirstTimeSetupComplete);
+  userSetupFlagRef.current = user?.isFirstTimeSetupComplete;
 
   const deduplicateSessions = (list) => {
     const seen = new Set();
@@ -38,308 +61,737 @@ export const StudentDashboard = () => {
     return result;
   };
 
-  useEffect(() => {
-    let isMounted = true;
+  const fetchDashboardData = useCallback(async (showLoading = true) => {
+    if (inFlightRef.current) return;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    inFlightRef.current = true;
+    const reqId = ++requestSeqRef.current;
 
-    const fetchDashboardData = async (showLoading = true) => {
-      if (showLoading) setLoading(true);
+    if (showLoading && isMountedRef.current) {
+      setLoading(true);
+    }
+    if (isMountedRef.current) {
       setError(null);
-      try {
-        const [summaryData, sessionsData, historyData, enrollmentStatusData, profileData] = await Promise.all([
-          studentService.getStudentAttendanceSummary(),
-          studentService.getStudentLiveSessions(),
-          studentService.getStudentAttendanceHistory(),
-          studentService.getEnrollmentStatus(),
-          studentService.getStudentProfile(),
-        ]);
+    }
 
-        if (isMounted) {
-          setSummary(summaryData);
-          setLiveSessions(deduplicateSessions(sessionsData));
-          setRecentAttendance(historyData);
-          setEnrollmentStatus(enrollmentStatusData);
-          setStudentProfile(profileData);
+    try {
+      const [sessionsData, historyData, enrollmentStatusData, profileData] = await Promise.all([
+        studentService.getStudentLiveSessions({ throwOnError: true, signal: controller.signal }),
+        studentService.getStudentAttendanceHistory({ throwOnError: true, signal: controller.signal }),
+        studentService.getEnrollmentStatus({ signal: controller.signal }),
+        studentService.getStudentProfile({ signal: controller.signal }),
+      ]);
 
-          if (enrollmentStatusData.enrollmentCompleted !== user?.isFirstTimeSetupComplete) {
-            updateUser({ isFirstTimeSetupComplete: enrollmentStatusData.enrollmentCompleted });
-          }
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError('Failed to fetch student dashboard data from backend server.');
-        }
-      } finally {
-        if (isMounted && showLoading) {
+      if (!isMountedRef.current || controller.signal.aborted || reqId !== requestSeqRef.current) return;
+
+      const dedupedSessions = deduplicateSessions(sessionsData);
+      const attended = (historyData || []).filter((r) => r.attendanceStatus === 'PRESENT').length;
+      const total = (historyData || []).length;
+
+      setSummary({
+        attendancePercentage: total > 0 ? Math.round((attended / total) * 100) : 0,
+        classesAttended: attended,
+        classesMissed: total - attended,
+        totalClasses: total,
+        activeSessionsCount: dedupedSessions.length,
+      });
+      setLiveSessions(dedupedSessions);
+      setRecentAttendance(historyData || []);
+      setEnrollmentStatus(enrollmentStatusData);
+      setStudentProfile(profileData);
+
+      if (enrollmentStatusData && enrollmentStatusData.enrollmentCompleted !== userSetupFlagRef.current) {
+        updateUser({ isFirstTimeSetupComplete: enrollmentStatusData.enrollmentCompleted });
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || !isMountedRef.current || reqId !== requestSeqRef.current) {
+        return;
+      }
+      const msg = err?.status === 401
+        ? 'Your session has expired. Please sign in again.'
+        : err?.status === 403
+        ? 'Access denied while loading student dashboard.'
+        : err?.message || 'Failed to fetch student dashboard data from backend server.';
+      setError(msg);
+    } finally {
+      if (reqId === requestSeqRef.current) {
+        inFlightRef.current = false;
+        if (isMountedRef.current && !controller.signal.aborted) {
           setLoading(false);
         }
       }
-    };
+    }
+  }, [updateUser]);
 
+  useEffect(() => {
+    isMountedRef.current = true;
     fetchDashboardData(true);
     const timer = setInterval(() => {
-      fetchDashboardData(false);
-    }, 15000);
+      if (document.visibilityState === 'visible') {
+        fetchDashboardData(false);
+      }
+    }, 8000);
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchDashboardData(false);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
       clearInterval(timer);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      inFlightRef.current = false;
     };
-  }, []);
+  }, [fetchDashboardData]);
 
   const handleJoinSession = (session) => {
     setActiveSession(session);
     navigate('/student/verification');
   };
 
-  const isSetupRequired = !user?.isFirstTimeSetupComplete;
-
   const isFaceRegistered = enrollmentStatus?.faceEnrollmentCompleted || studentProfile?.faceRegistered === true;
   const isDeviceRegistered = enrollmentStatus?.deviceRegistrationCompleted || studentProfile?.deviceRegistered === true;
-  const isEnrollmentCompleted = enrollmentStatus?.enrollmentCompleted || (isFaceRegistered && isDeviceRegistered);
+  const isEnrollmentCompleted =
+    enrollmentStatus?.enrollmentCompleted ||
+    studentProfile?.enrollmentStatus === 'COMPLETED' ||
+    (isFaceRegistered && isDeviceRegistered);
+  const isSetupRequired = !loading && !error && !isEnrollmentCompleted;
+
+  const primarySession = liveSessions[0] || null;
+
+  // Build real calendar-style attendance data exclusively from API records
+  const calendarData = useMemo(() => {
+    const byDate = new Map();
+    const months = new Set();
+    for (const rec of recentAttendance || []) {
+      const d = String(rec.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      if (!byDate.has(d)) byDate.set(d, []);
+      byDate.get(d).push(rec);
+      months.add(d.slice(0, 7));
+    }
+
+    const sortedMonths = Array.from(months).sort();
+    const now = new Date();
+    const fallbackMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const activeMonthKey =
+      calendarMonth && sortedMonths.includes(calendarMonth)
+        ? calendarMonth
+        : sortedMonths[sortedMonths.length - 1] || fallbackMonth;
+
+    const [yStr, mStr] = activeMonthKey.split('-');
+    const year = Number(yStr);
+    const monthIndex = Number(mStr) - 1;
+    const firstWeekday = new Date(year, monthIndex, 1).getDay();
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const monthLabel = new Date(year, monthIndex, 1).toLocaleString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const cells = [];
+    for (let i = 0; i < firstWeekday; i++) cells.push(null);
+    let recordedDaysInMonth = 0;
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const recs = byDate.get(dateKey) || [];
+      let status = 'NONE';
+      if (recs.length > 0) {
+        recordedDaysInMonth += 1;
+        const statuses = recs.map((r) => String(r.attendanceStatus || r.status || '').toUpperCase());
+        const hasPresent = statuses.includes('PRESENT');
+        const hasPending = statuses.some((s) => s === 'PENDING' || s === 'PENDING_REVIEW' || s === 'SUSPICIOUS');
+        const hasNegative = statuses.some((s) => s === 'ABSENT' || s === 'REJECTED');
+        if (hasPresent && (hasPending || hasNegative)) status = 'MIXED';
+        else if (hasPending) status = 'PENDING';
+        else if (hasPresent) status = 'PRESENT';
+        else if (hasNegative) status = 'ABSENT';
+        else status = 'PENDING';
+      }
+      cells.push({ day, dateKey, status, records: recs });
+    }
+
+    const activeIdx = sortedMonths.indexOf(activeMonthKey);
+    return {
+      activeMonthKey,
+      monthLabel,
+      cells,
+      recordedDaysInMonth,
+      totalRecordedDays: byDate.size,
+      prevMonth: activeIdx > 0 ? sortedMonths[activeIdx - 1] : null,
+      nextMonth: activeIdx >= 0 && activeIdx < sortedMonths.length - 1 ? sortedMonths[activeIdx + 1] : null,
+      byDate,
+    };
+  }, [recentAttendance, calendarMonth]);
+
+  const selectedDayRecords = selectedDate ? calendarData.byDate.get(selectedDate) || [] : [];
+
+  // Circular progress ring values — avoid misleading 0% when no attendance records exist
+  const totalRecords = summary?.totalClasses ?? 0;
+  const hasRecords = totalRecords > 0;
+  const pct = summary?.attendancePercentage ?? null;
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset =
+    hasRecords && pct !== null
+      ? circumference - (Math.min(100, Math.max(0, pct)) / 100) * circumference
+      : circumference;
+
+  const studentMeta = [
+    studentProfile?.rollNumber || user?.rollNumber || null,
+    studentProfile?.department || user?.department || null,
+    studentProfile?.semester ? `Sem ${studentProfile.semester}` : null,
+    studentProfile?.section ? `Sec ${studentProfile.section}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Student Dashboard"
-        subtitle="View academic profile, join live class attendance sessions, and monitor attendance summary."
-      />
+      {/* Overview Heading + Actual Student Identification Details */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#D4FF00]">
+            Student Overview
+          </p>
+          <h1 className="font-display text-2xl sm:text-[30px] font-bold tracking-tight text-[#F5F5F5] mt-0.5 truncate">
+            {studentProfile?.name || user?.name || 'Student Dashboard'}
+          </h1>
+          {studentMeta && (
+            <p className="text-xs text-[#858B92] mt-1 tabular-nums truncate">
+              {studentMeta}
+            </p>
+          )}
+        </div>
+        {!loading && isEnrollmentCompleted && (
+          <div className="flex items-center gap-2 text-[11px] shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#4ADE80]/25 bg-[#4ADE80]/10 text-[#4ADE80]">
+              <ScanFace className="w-3.5 h-3.5" />
+              <span>Face Ready</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#4ADE80]/25 bg-[#4ADE80]/10 text-[#4ADE80]">
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Device Bound</span>
+            </span>
+          </div>
+        )}
+      </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div className="p-4 rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<RefreshCw className="w-3 h-3" />}
+            onClick={() => fetchDashboardData(true)}
+          >
+            Retry
+          </Button>
         </div>
       )}
 
-      {/* First-time setup banner indicator if not completed */}
+      {/* Consolidated Enrollment Banner (Face + Device indicators + single Complete Setup CTA) */}
       {isSetupRequired && (
-        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
+        <div className="p-5 rounded-2xl bg-[#14171A] border border-[#F59E0B]/35 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="p-2.5 rounded-xl bg-[#F59E0B]/12 border border-[#F59E0B]/25 text-[#F59E0B] shrink-0">
               <UserCheck className="w-5 h-5" />
             </div>
-            <div>
-              <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                Enrollment Setup Required
-              </h4>
-              <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                Complete initial biometric face capture and hardware binding before joining class sessions.
+            <div className="min-w-0 space-y-1.5">
+              <h2 className="font-display text-sm font-semibold text-[#F5F5F5]">
+                Complete Enrollment Setup
+              </h2>
+              <p className="text-xs text-[#A1A1AA]">
+                Finish both security checks below before joining live attendance sessions.
               </p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border ${
+                    isFaceRegistered
+                      ? 'border-[#4ADE80]/30 bg-[#4ADE80]/10 text-[#4ADE80]'
+                      : 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]'
+                  }`}
+                >
+                  <ScanFace className="w-3.5 h-3.5" />
+                  <span>Face {isFaceRegistered ? 'Enrolled' : 'Pending'}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border ${
+                    isDeviceRegistered
+                      ? 'border-[#4ADE80]/30 bg-[#4ADE80]/10 text-[#4ADE80]'
+                      : 'border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Device {isDeviceRegistered ? 'Bound' : 'Pending'}</span>
+                </span>
+              </div>
             </div>
           </div>
           <Button
             variant="primary"
-            size="sm"
+            size="md"
             icon={<ArrowRight className="w-4 h-4" />}
             onClick={() => navigate('/student/first-time-setup')}
-            className="shrink-0 bg-amber-600 hover:bg-amber-700 text-white"
+            className="shrink-0 w-full sm:w-auto"
           >
             Complete Setup
           </Button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Read-Only Student Information Card */}
-        <Card className="lg:col-span-2" title="Student Read-Only Academic Profile">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Student Name
-              </span>
-              <p className="font-bold text-slate-900 dark:text-slate-100">{studentProfile?.name || user?.name || 'Student'}</p>
-            </div>
+      {/* A. LIVE CLASS HERO BANNER */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#272A2E] bg-[#14171A] p-6 sm:p-7">
+        <WireframeTerrain
+          variant="hero"
+          opacity={primarySession ? 0.36 : 0.16}
+          className="absolute right-0 bottom-0 w-full sm:w-[62%] h-[190px] sm:h-full"
+        />
 
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Student ID / Roll No
-              </span>
-              <div className="flex items-center space-x-1 font-mono font-bold text-slate-800 dark:text-slate-200">
-                <Lock className="w-3 h-3 text-slate-400" />
-                <span>{studentProfile?.rollNumber || '362'}</span>
+        <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
+          {loading && !primarySession ? (
+            <div className="space-y-3 py-3">
+              <div className="h-4 w-28 rounded bg-[#25282B] animate-pulse" />
+              <div className="h-8 w-64 rounded bg-[#25282B] animate-pulse" />
+              <div className="h-4 w-48 rounded bg-[#25282B] animate-pulse" />
+            </div>
+          ) : primarySession ? (
+            <>
+              <div className="space-y-2.5 max-w-xl">
+                <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#D4FF00]">
+                  <span className="w-2 h-2 rounded-full bg-[#D4FF00] animate-pulse" />
+                  <span>Live Class</span>
+                  {liveSessions.length > 1 && (
+                    <span className="text-[#A1A1AA] font-normal">
+                      · {liveSessions.length} active
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <span className="font-mono text-xs font-semibold text-[#A1A1AA] tracking-wider">
+                    {primarySession.subjectCode}
+                  </span>
+                  <h2 className="font-display text-2xl sm:text-[32px] font-bold text-[#F5F5F5] tracking-tight leading-tight mt-0.5">
+                    {primarySession.subjectName}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#A1A1AA]">
+                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#F5F5F5]">
+                    <Clock className="w-3.5 h-3.5 text-[#D4FF00]" />
+                    {primarySession.startTime} – {primarySession.endTime}
+                  </span>
+                  {primarySession.facultyName && (
+                    <span>Faculty: {primarySession.facultyName}</span>
+                  )}
+                  <span className="tabular-nums">{primarySession.date || 'Today'}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  icon={<QrCode className="w-4 h-4" />}
+                  onClick={() => handleJoinSession(primarySession)}
+                >
+                  Scan QR / Join
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  icon={<KeyRound className="w-4 h-4" />}
+                  onClick={() => {
+                    setActiveSession(primarySession);
+                    navigate('/student/verification/qr');
+                  }}
+                >
+                  Enter Code
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full py-2">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#858B92]">
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>No Live Session</span>
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F5F5] tracking-tight">
+                  Waiting for your next class
+                </h2>
+                <p className="text-xs text-[#A1A1AA]">
+                  Active attendance sessions for your enrolled subjects appear here automatically.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="md"
+                icon={<RefreshCw className="w-3.5 h-3.5" />}
+                onClick={() => fetchDashboardData(false)}
+                className="shrink-0"
+              >
+                Check Now
+              </Button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Secondary Live Sessions (only when multiple are active) */}
+      {liveSessions.length > 1 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {liveSessions.slice(1).map((session) => (
+            <LiveSessionCard key={session.id} session={session} onJoinSession={handleJoinSession} />
+          ))}
+        </div>
+      )}
+
+      {/* B & C. ATTENDANCE OVERVIEW RING + REAL HEATMAP */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Circular Progress Chart */}
+        <Card className="lg:col-span-5" title="Attendance Overview" subtitle="From recorded class sessions">
+          <div className="flex items-center gap-6 py-2">
+            <div className="relative w-[132px] h-[132px] shrink-0">
+              <svg className="w-full h-full -rotate-90" viewBox="0 0 124 124">
+                <circle
+                  cx="62"
+                  cy="62"
+                  r={radius}
+                  fill="none"
+                  stroke="#25282B"
+                  strokeWidth="10"
+                />
+                <circle
+                  cx="62"
+                  cy="62"
+                  r={radius}
+                  fill="none"
+                  stroke={
+                    !hasRecords
+                      ? '#25282B'
+                      : pct >= 75
+                      ? '#D4FF00'
+                      : pct >= 50
+                      ? '#F59E0B'
+                      : '#F87171'
+                  }
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={loading ? circumference : dashOffset}
+                  className="transition-[stroke-dashoffset] duration-500 ease-out"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="font-display text-[30px] font-bold text-[#F5F5F5] tabular-nums leading-none">
+                  {loading || !hasRecords ? '—' : `${pct}%`}
+                </span>
+                <span className="text-[10px] font-medium text-[#858B92] uppercase tracking-wider mt-1">
+                  {loading || hasRecords ? 'Present' : 'No records'}
+                </span>
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Official Email
-              </span>
-              <p className="font-medium text-slate-800 dark:text-slate-200">{studentProfile?.email || user?.email}</p>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Department
-              </span>
-              <p className="font-semibold text-slate-800 dark:text-slate-200">{studentProfile?.department || 'EEE'}</p>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Year & Semester
-              </span>
-              <p className="font-semibold text-slate-800 dark:text-slate-200">
-                {studentProfile?.semester ? `Semester ${studentProfile.semester}` : 'Semester 4'}
-              </p>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">
-                Section & Role
-              </span>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Section {studentProfile?.section || 'C'}</span>
-                <StatusBadge status="ACTIVE" label="STUDENT" />
+            <div className="flex-1 space-y-3 min-w-0">
+              <div className="flex items-baseline justify-between border-b border-[#25282B] pb-2">
+                <span className="text-xs text-[#A1A1AA]">Attended</span>
+                <span className="font-display text-xl font-bold text-[#D4FF00] tabular-nums">
+                  {loading ? '—' : summary?.classesAttended ?? 0}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-[#25282B] pb-2">
+                <span className="text-xs text-[#A1A1AA]">Missed / Other</span>
+                <span className="font-display text-xl font-bold text-[#F5F5F5] tabular-nums">
+                  {loading ? '—' : summary?.classesMissed ?? 0}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs text-[#A1A1AA]">Total Records</span>
+                <span className="font-display text-xl font-bold text-[#A1A1AA] tabular-nums">
+                  {loading ? '—' : summary?.totalClasses ?? 0}
+                </span>
               </div>
             </div>
           </div>
         </Card>
 
-        {/* Security & Biometric Status Card */}
-        <Card title="Security & Biometric Status">
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
-              <div className="flex items-center space-x-2">
-                <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Personal Details</span>
-              </div>
-              <span className="text-[10px] font-bold text-emerald-600 uppercase">Registered</span>
-            </div>
-
-            <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
-              <div className="flex items-center space-x-2">
-                <div className={`w-2 h-2 rounded-full ${isFaceRegistered ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Face Biometrics</span>
-              </div>
-              <span className={`text-[10px] font-bold uppercase ${isFaceRegistered ? 'text-emerald-600' : 'text-amber-600'}`}>
-                {isFaceRegistered ? 'Registered' : 'Pending Setup'}
+        {/* Structured Calendar-Style Attendance Heatmap (real records only) */}
+        <Card
+          className="lg:col-span-7"
+          title="Attendance Activity"
+          subtitle={
+            calendarData.totalRecordedDays === 0
+              ? 'No attendance recorded yet'
+              : `${calendarData.totalRecordedDays} ${calendarData.totalRecordedDays === 1 ? 'day' : 'days'} with records`
+          }
+          action={
+            <div className="flex items-center gap-2 text-xs">
+              {calendarData.prevMonth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDate(null);
+                    setCalendarMonth(calendarData.prevMonth);
+                  }}
+                  aria-label="Previous recorded month"
+                  className="p-1.5 rounded-lg border border-[#272A2E] text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#1D2022] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <span className="font-medium text-[#E4E4E7] whitespace-nowrap">
+                {calendarData.monthLabel}
               </span>
+              {calendarData.nextMonth && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDate(null);
+                    setCalendarMonth(calendarData.nextMonth);
+                  }}
+                  aria-label="Next recorded month"
+                  className="p-1.5 rounded-lg border border-[#272A2E] text-[#A1A1AA] hover:text-[#F5F5F5] hover:bg-[#1D2022] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+          }
+        >
+          {loading ? (
+            <div className="h-[220px] rounded-xl bg-[#1D2022] animate-pulse" />
+          ) : calendarData.totalRecordedDays === 0 ? (
+            <div className="h-[164px] flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-[#303236] px-4">
+              <CalendarCheck className="w-6 h-6 text-[#9CA3AF] mb-2" />
+              <p className="text-xs text-[#A1A1AA]">
+                Your monthly attendance calendar will populate as sessions are recorded.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Weekday Labels */}
+              <div className="grid grid-cols-7 gap-1.5 text-center">
+                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((wd) => (
+                  <span
+                    key={wd}
+                    className="text-[11px] font-medium text-[#9CA3AF] pb-1"
+                  >
+                    {wd}
+                  </span>
+                ))}
 
-            <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
-              <div className="flex items-center space-x-2">
-                <div className={`w-2 h-2 rounded-full ${isDeviceRegistered ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Device Fingerprint</span>
+                {calendarData.cells.map((cell, idx) => {
+                  if (!cell) {
+                    return <div key={`empty-${idx}`} className="h-9 sm:h-10" aria-hidden="true" />;
+                  }
+
+                  const isSelected = selectedDate === cell.dateKey;
+                  const count = cell.records.length;
+
+                  if (count === 0) {
+                    return (
+                      <div
+                        key={cell.dateKey}
+                        aria-label={`${cell.dateKey}: No records`}
+                        title={`${cell.dateKey} · No records`}
+                        className="h-9 sm:h-10 rounded-lg bg-[#181B1F] border border-[#232629] flex items-center justify-center text-[11px] font-mono text-[#6B7280] tabular-nums"
+                      >
+                        {cell.day}
+                      </div>
+                    );
+                  }
+
+                  let style = 'bg-[#F59E0B]/20 border-[#F59E0B]/60 text-[#FCD34D]';
+                  if (cell.status === 'PRESENT') {
+                    style = 'bg-[#D4FF00] border-[#D4FF00] text-[#0B0D0E] font-bold';
+                  } else if (cell.status === 'ABSENT') {
+                    style = 'bg-[#F87171]/22 border-[#F87171]/60 text-[#FCA5A5]';
+                  } else if (cell.status === 'MIXED') {
+                    style = 'bg-[#191F09] border-[#D4FF00]/70 text-[#D4FF00]';
+                  }
+
+                  const statusCounts = cell.records.reduce((acc, r) => {
+                    const st = String(r.attendanceStatus || r.status || 'PENDING').toUpperCase();
+                    acc[st] = (acc[st] || 0) + 1;
+                    return acc;
+                  }, {});
+                  const breakdown = Object.entries(statusCounts)
+                    .map(([k, v]) => `${v} ${k}`)
+                    .join(', ');
+
+                  return (
+                    <button
+                      key={cell.dateKey}
+                      type="button"
+                      onClick={() => setSelectedDate(isSelected ? null : cell.dateKey)}
+                      aria-pressed={isSelected}
+                      aria-label={`${cell.dateKey}: ${count} ${count === 1 ? 'session' : 'sessions'} (${breakdown})`}
+                      title={`${cell.dateKey} · ${count} ${count === 1 ? 'session' : 'sessions'} (${breakdown})`}
+                      className={`relative h-9 sm:h-10 rounded-lg border flex items-center justify-center text-[11px] font-mono tabular-nums transition-all cursor-pointer hover:brightness-110 ${style} ${
+                        isSelected ? 'ring-2 ring-[#F5F5F5] ring-offset-1 ring-offset-[#14171A]' : ''
+                      }`}
+                    >
+                      <span>{cell.day}</span>
+                      {count > 1 && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full text-[9px] font-bold flex items-center justify-center border border-[#14171A] ${
+                            cell.status === 'PRESENT'
+                              ? 'bg-[#0B0D0E] text-[#D4FF00]'
+                              : 'bg-[#F5F5F5] text-[#0B0D0E]'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-              <span className={`text-[10px] font-bold uppercase ${isDeviceRegistered ? 'text-emerald-600' : 'text-amber-600'}`}>
-                {isDeviceRegistered ? 'Registered' : 'Pending Device'}
-              </span>
-            </div>
 
-            <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
-              <span className="font-bold text-slate-700 dark:text-slate-300">Enrollment Status</span>
-              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${isEnrollmentCompleted ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'}`}>
-                {isEnrollmentCompleted ? 'Completed' : 'In Progress'}
-              </span>
+              {/* Legend */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-[#232629] text-[11px] text-[#9CA3AF]">
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="w-2.5 h-2.5 rounded-[3px] bg-[#181B1F] border border-[#232629]" />
+                  No record
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="w-2.5 h-2.5 rounded-[3px] bg-[#D4FF00]" />
+                  Present
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="w-2.5 h-2.5 rounded-[3px] bg-[#F59E0B]/70" />
+                  Pending
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="w-2.5 h-2.5 rounded-[3px] bg-[#F87171]/60" />
+                  Absent / Rejected
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="w-2.5 h-2.5 rounded-[3px] bg-[#191F09] border border-[#D4FF00]/70" />
+                  Mixed
+                </span>
+              </div>
+
+              {/* Accessible Selected Date Details */}
+              {selectedDate && selectedDayRecords.length > 0 && (
+                <div
+                  role="region"
+                  aria-label={`Attendance details for ${selectedDate}`}
+                  className="rounded-xl bg-[#0E1113] border border-[#272A2E] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#F5F5F5] tabular-nums">
+                      {selectedDate} · {selectedDayRecords.length}{' '}
+                      {selectedDayRecords.length === 1 ? 'session' : 'sessions'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDate(null)}
+                      className="text-[11px] text-[#9CA3AF] hover:text-[#F5F5F5] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[#1F2225]">
+                    {selectedDayRecords.map((rec) => (
+                      <div
+                        key={rec.id}
+                        onClick={() => navigate(`/student/attendance/${rec.id}`)}
+                        className="py-2 flex items-center justify-between gap-3 text-xs cursor-pointer hover:text-[#D4FF00] transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono text-[11px] text-[#D4FF00] mr-1.5">
+                            {rec.subjectCode}
+                          </span>
+                          <span className="text-[#E4E4E7] truncate">{rec.subjectName}</span>
+                          {rec.time && (
+                            <span className="text-[#9CA3AF] font-mono text-[11px] ml-2 tabular-nums">
+                              {rec.time}
+                            </span>
+                          )}
+                        </div>
+                        <StatusBadge status={rec.status || rec.attendanceStatus} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </Card>
       </div>
 
-      {/* Attendance Summary Metric Cards - Uses Loading / Empty / Error States */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
-              <CalendarCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Attendance Percentage</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : summary ? `${summary.attendancePercentage}%` : 'N/A'}
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
-              <GraduationCap className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Classes Attended</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : summary?.classesAttended ?? 'N/A'}
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Classes Missed</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : summary?.classesMissed ?? 'N/A'}
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center space-x-3">
-            <div className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
-              <Radio className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Live Sessions</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {loading ? '...' : liveSessions.length}
-              </p>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Today's Active Sessions */}
-      <Card title="Today's Active Sessions" subtitle="Classroom QR attendance sessions open right now">
+      {/* D. RECENT ATTENDANCE LOGS */}
+      <Card
+        title="Recent Attendance"
+        subtitle="Latest recorded class verification outcomes"
+        action={
+          <button
+            type="button"
+            onClick={() => navigate('/student/attendance')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4FF00] hover:underline cursor-pointer"
+          >
+            <span>View All</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        }
+      >
         {loading ? (
-          <div className="py-12 text-center text-xs text-slate-400">Loading active sessions...</div>
-        ) : liveSessions.length === 0 ? (
-          <EmptyState
-            title="No live attendance sessions available"
-            description="There are currently no active live attendance sessions broadcasting."
-            icon={<Radio className="w-8 h-8" />}
-          />
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {liveSessions.map((session) => (
-              <LiveSessionCard
-                key={session.id}
-                session={session}
-                onJoinSession={handleJoinSession}
-              />
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-14 rounded-xl bg-[#1D2022] animate-pulse" />
             ))}
           </div>
-        )}
-      </Card>
-
-      {/* Recent Attendance */}
-      <Card title="Recent Attendance Logs" subtitle="Latest attendance verification outputs">
-        {loading ? (
-          <div className="py-12 text-center text-xs text-slate-400">Loading attendance history...</div>
         ) : recentAttendance.length === 0 ? (
           <EmptyState
             title="No attendance records available"
             description="You have not marked attendance in any class sessions yet."
-            icon={<CalendarCheck className="w-8 h-8" />}
+            icon={<CalendarCheck className="w-6 h-6" />}
           />
         ) : (
-          <div className="space-y-2 text-xs">
-            {recentAttendance.slice(0, 5).map((record) => (
+          <div className="divide-y divide-[#25282B]">
+            {recentAttendance.slice(0, 6).map((record) => (
               <div
                 key={record.id}
-                className="flex items-center justify-between p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                onClick={() => navigate(`/student/attendance/${record.id}`)}
+                className="flex items-center justify-between gap-4 py-3 px-2 -mx-2 rounded-xl hover:bg-[#1D2022] transition-colors cursor-pointer"
               >
-                <div>
-                  <p className="font-bold text-slate-900 dark:text-slate-100">{record.subjectName}</p>
-                  <p className="text-[11px] text-slate-500">{record.date} at {record.time}</p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-[#D4FF00]">
+                      {record.subjectCode}
+                    </span>
+                    <p className="text-[13px] font-semibold text-[#F5F5F5] truncate">
+                      {record.subjectName}
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-[#858B92] tabular-nums mt-0.5">
+                    {record.date}{record.time ? ` · ${record.time}` : ''}
+                  </p>
                 </div>
-                <StatusBadge status={record.status} />
+                <div className="flex items-center gap-3 shrink-0">
+                  <StatusBadge status={record.status} />
+                  <ChevronRight className="w-4 h-4 text-[#858B92] hidden sm:block" />
+                </div>
               </div>
             ))}
           </div>

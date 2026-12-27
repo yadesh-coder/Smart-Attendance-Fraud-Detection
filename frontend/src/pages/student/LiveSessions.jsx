@@ -1,13 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
-import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { EmptyState } from '../../components/common/EmptyState';
 import { LiveSessionCard } from '../../components/student/LiveSessionCard';
 import { useVerification } from '../../context/VerificationContext';
 import { attendanceService } from '../../services/attendanceService';
-import { studentService } from '../../services/studentService';
 import { Radio, AlertCircle, RefreshCw } from 'lucide-react';
 
 export const LiveSessions = () => {
@@ -17,6 +15,11 @@ export const LiveSessions = () => {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const isMountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const abortControllerRef = useRef(null);
+  const requestSeqRef = useRef(0);
 
   const deduplicateSessions = (list) => {
     const seen = new Set();
@@ -31,29 +34,76 @@ export const LiveSessions = () => {
     return result;
   };
 
-  const fetchLiveSessions = async (showLoading = true) => {
-    if (showLoading) setLoading(true);
-    setError(null);
+  const fetchLiveSessions = useCallback(async (showLoading = true) => {
+    if (inFlightRef.current) return;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    inFlightRef.current = true;
+    const reqId = ++requestSeqRef.current;
+
+    if (showLoading && isMountedRef.current) {
+      setLoading(true);
+    }
+    if (isMountedRef.current) {
+      setError(null);
+    }
+
     try {
-      let data = await attendanceService.getStudentLiveSessions();
-      if (!data || data.length === 0) {
-        data = await studentService.getStudentLiveSessions();
-      }
+      const data = await attendanceService.getStudentLiveSessions({
+        throwOnError: true,
+        signal: controller.signal,
+      });
+      if (!isMountedRef.current || controller.signal.aborted || reqId !== requestSeqRef.current) return;
       setSessions(deduplicateSessions(data || []));
     } catch (err) {
-      setError('Unable to load live sessions.');
+      if (err?.name === 'AbortError' || controller.signal.aborted || !isMountedRef.current || reqId !== requestSeqRef.current) {
+        return;
+      }
+      const msg = err?.status === 401
+        ? 'Session expired. Please log in again.'
+        : err?.status === 403
+        ? 'Access denied while loading live sessions.'
+        : err?.message || 'Unable to load live sessions.';
+      setError(msg);
     } finally {
-      if (showLoading) setLoading(false);
+      if (reqId === requestSeqRef.current) {
+        inFlightRef.current = false;
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     fetchLiveSessions(true);
     const timer = setInterval(() => {
-      fetchLiveSessions(false);
-    }, 15000);
-    return () => clearInterval(timer);
-  }, []);
+      if (document.visibilityState === 'visible') {
+        fetchLiveSessions(false);
+      }
+    }, 8000);
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLiveSessions(false);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      inFlightRef.current = false;
+    };
+  }, [fetchLiveSessions]);
 
   const handleJoinSession = (session) => {
     resetVerification();
@@ -69,7 +119,7 @@ export const LiveSessions = () => {
       />
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center justify-between">
+        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
@@ -78,7 +128,7 @@ export const LiveSessions = () => {
             variant="outline"
             size="sm"
             icon={<RefreshCw className="w-3 h-3" />}
-            onClick={fetchLiveSessions}
+            onClick={() => fetchLiveSessions(true)}
           >
             Try Again
           </Button>

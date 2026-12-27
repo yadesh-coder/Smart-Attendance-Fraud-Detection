@@ -7,6 +7,11 @@ import { FormInput } from '../../components/forms/FormInput';
 import { PasswordInput } from '../../components/forms/PasswordInput';
 import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
+import {
+  COLLEGE_EMAIL_LABEL,
+  COLLEGE_EMAIL_PLACEHOLDER,
+  validateCollegeEmail,
+} from '../../utils/emailValidation';
 import { departmentService } from '../../services/departmentService';
 import { ArrowLeft, UserCheck, CheckCircle2 } from 'lucide-react';
 
@@ -51,10 +56,9 @@ export const AddFaculty = () => {
       errs.name = 'Full Name is required';
     }
 
-    if (!formData.email.trim()) {
-      errs.email = 'Email address is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      errs.email = 'Please enter a valid institutional email address';
+    const emailCheck = validateCollegeEmail(formData.email);
+    if (!emailCheck.valid) {
+      errs.email = emailCheck.error;
     }
 
     if (!formData.department.trim()) {
@@ -91,7 +95,7 @@ export const AddFaculty = () => {
       const result = await adminService.addFaculty({
         employeeId: formData.employeeId.trim(),
         name: formData.name.trim(),
-        email: formData.email.trim(),
+        email: formData.email.trim().toLowerCase(),
         department: formData.department.trim(),
         designation: formData.designation.trim(),
         phone: formData.phone.trim(),
@@ -218,9 +222,9 @@ export const AddFaculty = () => {
           />
 
           <FormInput
-            label="Institutional Email Address *"
+            label={`${COLLEGE_EMAIL_LABEL} *`}
             type="email"
-            placeholder="e.g. s.jenkins@college.edu"
+            placeholder={COLLEGE_EMAIL_PLACEHOLDER}
             value={formData.email}
             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
             error={errors.email}
@@ -234,7 +238,7 @@ export const AddFaculty = () => {
               <select
                 value={formData.department}
                 onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
               >
                 <option value="">-- Select Department --</option>
                 {departments.map((dept) => (

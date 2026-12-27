@@ -108,14 +108,14 @@ export const FacultyStudents = () => {
         <div className="flex items-center space-x-2">
           <button
             onClick={() => navigate(`/faculty/students/${s.id}`)}
-            className="p-1.5 text-slate-600 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 rounded-md transition-colors"
+            className="p-1.5 text-slate-600 hover:text-[#D4FF00] dark:text-[#A1A1AA] dark:hover:text-[#D4FF00] rounded-md transition-colors"
             title="View Details"
           >
             <Eye className="w-4 h-4" />
           </button>
           <button
             onClick={() => navigate(`/faculty/students/${s.id}/edit`)}
-            className="p-1.5 text-slate-600 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 rounded-md transition-colors"
+            className="p-1.5 text-slate-600 hover:text-[#D4FF00] dark:text-[#A1A1AA] dark:hover:text-[#D4FF00] rounded-md transition-colors"
             title="Edit Student"
           >
             <Edit className="w-4 h-4" />
@@ -175,7 +175,7 @@ export const FacultyStudents = () => {
             <select
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
-              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
             >
               <option value="ALL">All Departments</option>
               {departments.map((dept) => (

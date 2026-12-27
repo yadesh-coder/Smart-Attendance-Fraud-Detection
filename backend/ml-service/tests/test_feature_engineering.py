@@ -23,19 +23,33 @@ def test1_valid_signal_encoding():
     assert encode_signal_status("QR_VALID") == 1
     assert encode_signal_status("FACE_MATCH") == 1
     assert encode_signal_status("DEVICE_RECOGNIZED") == 1
+    assert encode_signal_status("DEVICE_VALID") == 1
     assert encode_signal_status("LOCATION_VALID") == 1
 
-# Test 2: Signal Encoding for INVALID
+# Test 2: Signal Encoding for INVALID / Failed statuses (including all location failure codes)
 def test2_invalid_signal_encoding():
+    assert encode_signal_status("QR_INVALID") == 0
+    assert encode_signal_status("QR_EXPIRED") == 0
     assert encode_signal_status("FACE_MISMATCH") == 0
+    assert encode_signal_status("FACE_NOT_DETECTED") == 0
+    assert encode_signal_status("MULTIPLE_FACES_DETECTED") == 0
+    assert encode_signal_status("NOT_ENROLLED") == 0
     assert encode_signal_status("DEVICE_MISMATCH") == 0
-    assert encode_signal_status("OUT_OF_BOUNDS") == 0
     assert encode_signal_status("NEW_DEVICE") == 0
+    assert encode_signal_status("OUT_OF_BOUNDS") == 0
+    assert encode_signal_status("LOCATION_OUT_OF_BOUNDS") == 0
+    assert encode_signal_status("LOCATION_OUTSIDE_RADIUS") == 0
+    assert encode_signal_status("LOCATION_INVALID") == 0
+    assert encode_signal_status("LOCATION_STALE") == 0
+    assert encode_signal_status("LOCATION_UNCERTAIN") == 0
+    assert encode_signal_status("SESSION_LOCATION_UNAVAILABLE") == 0
+    assert encode_signal_status("LOCATION_SPOOFED") == 0
 
-# Test 3: Signal Encoding for UNAVAILABLE -> NULL
+# Test 3: Signal Encoding for UNAVAILABLE / PENDING -> NULL
 def test3_unavailable_signal_encoding():
     assert encode_signal_status("NOT_AVAILABLE") is None
     assert encode_signal_status("UNAVAILABLE") is None
+    assert encode_signal_status("SERVICE_UNAVAILABLE") is None
     assert encode_signal_status("PENDING") is None
     assert encode_signal_status(None) is None
 
@@ -165,3 +179,14 @@ def test10_authorization_pre_check(mocker):
     response = client.post("/api/ml/features/generate", json={"attemptId": "ATTEMPT_OTHER_STUDENT"}, headers=headers)
     assert response.status_code == 403
     assert "Access denied" in response.json()["detail"]
+
+# Test 11: Schema prefix resolution defaults to empty string and applies isolated prefix only when configured
+def test11_db_schema_prefix_resolution(monkeypatch):
+    from app import config, database
+    monkeypatch.setattr(config.settings, "MYSQL_DB_PREFIX", "")
+    assert database.resolve_db_name("attendance_ml_db") == "attendance_ml_db"
+    assert database.resolve_db_name("attendance_db") == "attendance_db"
+
+    monkeypatch.setattr(config.settings, "MYSQL_DB_PREFIX", "p3i_")
+    assert database.resolve_db_name("attendance_ml_db") == "p3i_attendance_ml_db"
+    assert database.resolve_db_name("p3i_attendance_db") == "p3i_attendance_db"

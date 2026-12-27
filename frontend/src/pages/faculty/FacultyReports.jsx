@@ -6,7 +6,7 @@ import { EmptyState } from '../../components/common/EmptyState';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { SearchBar } from '../../components/tables/SearchBar';
 import { facultyService } from '../../services/facultyService';
-import { FileText, ChevronDown, ChevronUp, Users, Calendar, Clock, BookOpen } from 'lucide-react';
+import { FileText, ChevronDown, ChevronUp, Users, Calendar, Clock, BookOpen, RefreshCw, AlertCircle } from 'lucide-react';
 
 export const FacultyReports = () => {
   const [reports, setReports] = useState([]);
@@ -15,31 +15,21 @@ export const FacultyReports = () => {
   const [search, setSearch] = useState('');
   const [expandedSessionId, setExpandedSessionId] = useState(null);
 
-  useEffect(() => {
-    let isMounted = true;
-    const fetchReports = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await facultyService.getFacultyAttendanceReports();
-        if (isMounted) {
-          setReports(data || []);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError('Failed to load attendance reports from backend.');
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    };
+  const fetchReports = async (forceRefresh = false) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await facultyService.getFacultyAttendanceReports({ forceRefresh });
+      setReports(data || []);
+    } catch (err) {
+      setError(err?.message || 'Failed to load attendance reports from backend.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    fetchReports();
-    return () => {
-      isMounted = false;
-    };
+  useEffect(() => {
+    fetchReports(false);
   }, []);
 
   const toggleExpand = (sessionId) => {
@@ -62,8 +52,19 @@ export const FacultyReports = () => {
       />
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs">
-          {error}
+        <div className="p-4 rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<RefreshCw className="w-3.5 h-3.5" />}
+            onClick={() => fetchReports(true)}
+          >
+            Retry
+          </Button>
         </div>
       )}
 
@@ -76,13 +77,31 @@ export const FacultyReports = () => {
               placeholder="Search reports by subject, session date, or code..."
             />
           </div>
-          <div className="text-xs text-slate-500 font-medium">
-            Total Sessions Conducted: <span className="font-bold text-slate-900 dark:text-slate-100">{reports.length}</span>
+          <div className="flex items-center gap-3 text-xs text-slate-500 font-medium">
+            <span>
+              Total Sessions Conducted:{' '}
+              <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {loading ? '…' : error ? '—' : reports.length}
+              </span>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
+              onClick={() => fetchReports(true)}
+              disabled={loading}
+            >
+              Refresh
+            </Button>
           </div>
         </div>
 
         {loading ? (
           <div className="py-12 text-center text-xs text-slate-400">Loading attendance reports...</div>
+        ) : error ? (
+          <div className="py-10 text-center text-xs text-[#9CA3AF]">
+            Unable to display attendance history right now. Use Retry above to try again.
+          </div>
         ) : filteredReports.length === 0 ? (
           <EmptyState
             title="No Attendance History Reports Available"
@@ -100,7 +119,7 @@ export const FacultyReports = () => {
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex items-center space-x-2">
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
+                        <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/25">
                           {report.subjectCode || report.subjectId}
                         </span>
                         <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -153,7 +172,7 @@ export const FacultyReports = () => {
                     <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
                       <div className="flex justify-between items-center text-xs font-semibold text-slate-700 dark:text-slate-300">
                         <span className="flex items-center space-x-1.5">
-                          <Users className="w-4 h-4 text-blue-500" />
+                          <Users className="w-4 h-4 text-[#D4FF00]" />
                           <span>Student Attendance Roster ({participants.length} Entered)</span>
                         </span>
                       </div>
@@ -183,7 +202,7 @@ export const FacultyReports = () => {
                                     {p.studentName}
                                   </td>
                                   <td className="p-2.5 font-mono text-slate-600 dark:text-slate-400">
-                                    {p.rollNumber}
+                                    {p.rollNumber || p.studentRollNumber || '—'}
                                   </td>
                                   <td className="p-2.5 text-slate-600 dark:text-slate-400">
                                     {p.department}

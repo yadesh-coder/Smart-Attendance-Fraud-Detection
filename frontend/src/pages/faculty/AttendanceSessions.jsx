@@ -21,24 +21,21 @@ export const AttendanceSessions = () => {
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
 
-  const fetchSessions = async () => {
-    setLoading(true);
+  const fetchSessions = async (forceRefresh = false) => {
     setError(null);
+    if (sessions.length === 0) setLoading(true);
     try {
-      let data = await attendanceService.getSessions();
-      if (!data || data.length === 0) {
-        data = await facultyService.getFacultySessions();
-      }
+      const data = await facultyService.getFacultySessions({ forceRefresh });
       setSessions(data || []);
     } catch (err) {
-      setError('Unable to load sessions.');
+      setError(err?.message || 'Unable to load sessions.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSessions();
+    fetchSessions(false);
   }, []);
 
   const handleStartSession = async (id, e) => {
@@ -63,7 +60,7 @@ export const AttendanceSessions = () => {
     try {
       await attendanceService.closeSession(id);
       addToast('info', 'Session Closed', 'Attendance session closed.');
-      fetchSessions();
+      fetchSessions(true);
     } catch (err) {
       addToast('error', 'Close Failed', 'Unable to close session.');
     }
@@ -153,7 +150,7 @@ export const AttendanceSessions = () => {
             </>
           )}
 
-          {(s.status === 'COMPLETED' || s.status === 'CANCELLED') && (
+          {(s.status === 'COMPLETED' || s.status === 'CANCELLED' || s.status === 'CLOSED' || s.status === 'EXPIRED') && (
             <Button
               variant="outline"
               size="sm"

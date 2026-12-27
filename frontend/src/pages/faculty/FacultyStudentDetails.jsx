@@ -232,9 +232,9 @@ export const FacultyStudentDetails = () => {
                 </div>
               )}
 
-              <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 rounded-xl text-blue-900 dark:text-blue-300 text-[11px]">
+              <div className="p-3 bg-[#14171A] border border-[#2A2E33] rounded-xl text-[#D4D4D8] text-[11px]">
                 <div className="flex items-center space-x-1.5 font-bold mb-1">
-                  <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <ShieldCheck className="w-4 h-4 text-[#D4FF00]" />
                   <span>Privacy Notice</span>
                 </div>
                 Raw face embedding vectors and hardware device hash tokens are encrypted and managed server-side.

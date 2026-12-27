@@ -1,40 +1,34 @@
 import React from 'react';
 
 export const RiskBadge = ({ riskLevel, size = 'sm' }) => {
+  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs';
+
   if (!riskLevel) {
-    const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs';
     return (
       <span
-        className={`inline-flex items-center font-medium rounded border bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 ${sizeClasses}`}
+        className={`inline-flex items-center font-medium rounded-md border bg-[#1D2022] text-[#858B92] border-[#303236] ${sizeClasses}`}
         aria-label="Risk Level: Not Available"
       >
-        Not Available
+        N/A
       </span>
     );
   }
 
   const normalized = String(riskLevel).toUpperCase();
-
-  const getStyle = () => {
-    switch (normalized) {
-      case 'HIGH':
-      case 'CRITICAL':
-        return 'bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800';
-      case 'MEDIUM':
-        return 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800';
-      case 'LOW':
-        return 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800';
-      default:
-        return 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700';
-    }
-  };
+  let cls = 'bg-[#1D2022] text-[#A1A1AA] border-[#303236]';
+  if (normalized === 'HIGH' || normalized === 'CRITICAL') {
+    cls = 'bg-[#F87171]/15 text-[#F87171] border-[#F87171]/40';
+  } else if (normalized === 'MEDIUM') {
+    cls = 'bg-[#F59E0B]/15 text-[#F59E0B] border-[#F59E0B]/35';
+  } else if (normalized === 'LOW') {
+    cls = 'bg-[#4ADE80]/12 text-[#4ADE80] border-[#4ADE80]/30';
+  }
 
   const label = normalized.charAt(0) + normalized.slice(1).toLowerCase();
-  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs';
 
   return (
     <span
-      className={`inline-flex items-center font-bold rounded border uppercase tracking-wider ${sizeClasses} ${getStyle()}`}
+      className={`inline-flex items-center font-semibold rounded-md border uppercase tracking-wider whitespace-nowrap ${sizeClasses} ${cls}`}
       aria-label={`Risk Level: ${label}`}
     >
       {label}

@@ -164,6 +164,13 @@ def generate_face_embedding(body: FaceEmbeddingRequest, current_user: dict = Dep
 
 def verify_face_comparison(body: FaceVerificationRequest, current_user: dict = Depends(get_current_user)):
 
+    role = str(current_user.get("role") or "").strip().upper()
+    if role not in ("FACULTY", "ROLE_FACULTY", "ADMIN", "ROLE_ADMIN", "INTERNAL_SERVICE", "ROLE_INTERNAL_SERVICE"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Direct biometric comparison requires authorized non-student role."
+        )
+
     if not body.storedEmbedding:
 
         return {

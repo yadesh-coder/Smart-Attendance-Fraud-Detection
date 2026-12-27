@@ -66,8 +66,15 @@ export const StudentManagement = () => {
     const matchesSec = !sectionFilter || item.section === sectionFilter;
     const matchesAccStatus = !accountStatusFilter || item.status === accountStatusFilter;
 
-    // Derived enrollment status check
-    const enrollmentStatus = item.faceRegistered && item.deviceRegistered ? 'COMPLETED' : item.faceRegistered || item.deviceRegistered ? 'INCOMPLETE' : 'PENDING';
+    // Derived enrollment status check (distinguish unavailable from pending/incomplete)
+    const enrollmentStatus =
+      item.faceRegistered === null || item.deviceRegistered === null
+        ? 'UNAVAILABLE'
+        : item.faceRegistered && item.deviceRegistered
+        ? 'COMPLETED'
+        : item.faceRegistered || item.deviceRegistered
+        ? 'INCOMPLETE'
+        : 'PENDING';
     const matchesEnrollment = !enrollmentStatusFilter || enrollmentStatus === enrollmentStatusFilter;
 
     return matchesSearch && matchesDept && matchesSem && matchesSec && matchesAccStatus && matchesEnrollment;
@@ -103,6 +110,9 @@ export const StudentManagement = () => {
     {
       header: 'Enrollment Status',
       cell: (s) => {
+        if (s.faceRegistered === null || s.deviceRegistered === null) {
+          return <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Unavailable</span>;
+        }
         const status = s.faceRegistered && s.deviceRegistered ? 'COMPLETED' : s.faceRegistered || s.deviceRegistered ? 'INCOMPLETE' : 'PENDING';
         return <StatusBadge status={status} />;
       },
@@ -117,7 +127,7 @@ export const StudentManagement = () => {
         <Button
           variant="ghost"
           size="sm"
-          icon={<Eye className="w-3.5 h-3.5 text-blue-600" />}
+          icon={<Eye className="w-3.5 h-3.5 text-[#D4FF00]" />}
           onClick={() => navigate(`/admin/students/${s.id}`)}
         >
           View

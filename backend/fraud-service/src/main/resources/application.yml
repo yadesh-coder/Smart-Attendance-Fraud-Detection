@@ -5,13 +5,20 @@ spring:
   application:
     name: FRAUD-SERVICE
   datasource:
-    url: jdbc:mysql://localhost:3306/attendance_fraud_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-    username: root
-    password: nathiya06
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:attendance_fraud_db}?createDatabaseIfNotExist=${DB_CREATE_IF_NOT_EXIST:true}&allowPublicKeyRetrieval=${DB_ALLOW_PUBLIC_KEY_RETRIEVAL:true}&sslMode=${DB_SSL_MODE:DISABLED}&enabledTLSProtocols=TLSv1.2,TLSv1.3&serverTimezone=UTC
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      minimum-idle: ${DB_POOL_MIN_IDLE:1}
+      idle-timeout: ${DB_POOL_IDLE_TIMEOUT:30000}
+      max-lifetime: ${DB_POOL_MAX_LIFETIME:240000}
+      connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT:20000}
+      keepalive-time: ${DB_POOL_KEEPALIVE_TIME:60000}
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: ${DB_DDL_AUTO:update}
     show-sql: false
     properties:
       hibernate:
@@ -26,4 +33,16 @@ eureka:
     ip-address: 127.0.0.1
 
 jwt:
-  secret: smart_attendance_fraud_detection_jwt_secret_key_32bytes_minimum
+  secret: ${JWT_SECRET}
+
+ml:
+  service:
+    url: ${ML_SERVICE_URL:http://127.0.0.1:8090/api/ml}
+    connect-timeout-ms: ${ML_SERVICE_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${ML_SERVICE_READ_TIMEOUT_MS:8000}
+    max-retries: ${ML_SERVICE_MAX_RETRIES:1}
+    retry-backoff-ms: ${ML_SERVICE_RETRY_BACKOFF_MS:250}
+
+internal:
+  service:
+    secret: ${INTERNAL_SERVICE_SECRET:}

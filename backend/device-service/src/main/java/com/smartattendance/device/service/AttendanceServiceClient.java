@@ -2,6 +2,7 @@ package com.smartattendance.device.service;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 
@@ -17,14 +18,21 @@ public class AttendanceServiceClient {
 
     public AttendanceServiceClient(
             @Value("${attendance.service.url:http://localhost:8081/api/attendance/internal/verification-signals}") String attendanceSignalUrl,
-            @Value("${internal.service.secret:smart_attendance_internal_svc_auth_2026_key}") String internalServiceSecret) {
-        this.restTemplate = new RestTemplate();
+            @Value("${internal.service.secret:}") String internalServiceSecret) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        this.restTemplate = new RestTemplate(factory);
         this.attendanceSignalUrl = attendanceSignalUrl;
         this.internalServiceSecret = internalServiceSecret;
     }
 
     public boolean recordDeviceSignal(String sessionId, String attemptId, Long studentUserId, String deviceStatus, String bearerToken) {
         if (sessionId == null || sessionId.isBlank() || bearerToken == null || bearerToken.isBlank()) {
+            return false;
+        }
+        if (internalServiceSecret == null || internalServiceSecret.isBlank()) {
+            System.err.println("DeviceService: internal.service.secret is not configured; refusing to send unauthenticated internal signal.");
             return false;
         }
         try {

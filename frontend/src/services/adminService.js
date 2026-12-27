@@ -2,34 +2,34 @@ import { apiClient } from './apiClient';
 
 export const adminService = {
   // Dashboard APIs
-  async getDashboardMetrics() {
-    try {
-      const metrics = await apiClient.get('/api/admin/metrics');
-      return metrics;
-    } catch {
-      // Graceful fallback for non-existent admin metrics endpoint
-      const faculty = await this.getFacultyList();
-      return {
-        totalFaculty: faculty.length,
-        totalStudents: 0,
-        totalSubjects: 0,
-        fraudAlertsCount: 0,
-      };
-    }
+  async getDashboardMetrics(options = {}) {
+    return await apiClient.getCached('/api/admin/metrics', {
+      staleTimeMs: apiClient.CACHE_TTL.DASHBOARD,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    });
   },
 
-  async getRecentActivities() {
+  async getRecentActivities(options = {}) {
     try {
-      return await apiClient.get('/api/admin/activities');
+      return await apiClient.getCached('/api/admin/activities', {
+        staleTimeMs: apiClient.CACHE_TTL.FRAUD,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return [];
     }
   },
 
   // Faculty Management APIs (Connected to backend Faculty Service /api/admin/faculty)
-  async getFacultyList() {
+  async getFacultyList(options = {}) {
     try {
-      const list = await apiClient.get('/api/admin/faculty');
+      const list = await apiClient.getCached('/api/admin/faculty', {
+        staleTimeMs: apiClient.CACHE_TTL.LIST,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (list || []).map(f => ({
         id: String(f.id),
         employeeId: f.employeeId || '',
@@ -38,7 +38,7 @@ export const adminService = {
         department: f.department || '',
         designation: f.designation || 'Professor',
         status: f.status || 'ACTIVE',
-        assignedSubjectsCount: f.assignedSubjectsCount || 0,
+        assignedSubjectsCount: typeof f.assignedSubjectsCount === 'number' ? f.assignedSubjectsCount : null,
         phone: f.phone || '',
       }));
     } catch {
@@ -58,7 +58,7 @@ export const adminService = {
         department: f.department || '',
         designation: f.designation || 'Professor',
         status: f.status || 'ACTIVE',
-        assignedSubjectsCount: f.assignedSubjectsCount || 0,
+        assignedSubjectsCount: typeof f.assignedSubjectsCount === 'number' ? f.assignedSubjectsCount : null,
         phone: f.phone || '',
       };
     } catch {
@@ -67,9 +67,12 @@ export const adminService = {
   },
 
   async addFaculty(data) {
+    if (!data.password || String(data.password).trim().length < 6) {
+      throw new Error('A valid initial password (at least 6 characters) is required to create a faculty account.');
+    }
     const payload = {
       email: data.email,
-      password: data.password || 'facultyPass123',
+      password: data.password,
       fullName: data.fullName || data.name || 'Faculty Member',
       employeeId: data.employeeId || `EMP${Math.floor(Math.random() * 10000)}`,
       department: data.department || 'Computer Science',
@@ -77,6 +80,7 @@ export const adminService = {
       phone: data.phone || '1234567890',
     };
     const f = await apiClient.post('/api/admin/faculty', payload);
+    apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
     return {
       id: String(f.id),
       employeeId: f.employeeId || '',
@@ -85,13 +89,14 @@ export const adminService = {
       department: f.department || '',
       designation: f.designation || 'Professor',
       status: f.status || 'ACTIVE',
-      assignedSubjectsCount: 0,
+      assignedSubjectsCount: typeof f.assignedSubjectsCount === 'number' ? f.assignedSubjectsCount : 0,
       phone: f.phone || '',
     };
   },
 
   async updateFaculty(id, data) {
     const f = await apiClient.put(`/api/admin/faculty/${id}`, data);
+    apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
     return {
       id: String(f.id),
       employeeId: f.employeeId || '',
@@ -100,7 +105,7 @@ export const adminService = {
       department: f.department || '',
       designation: f.designation || 'Professor',
       status: f.status || 'ACTIVE',
-      assignedSubjectsCount: 0,
+      assignedSubjectsCount: typeof f.assignedSubjectsCount === 'number' ? f.assignedSubjectsCount : null,
       phone: f.phone || '',
     };
   },
@@ -108,6 +113,7 @@ export const adminService = {
   async toggleFacultyStatus(id, newStatus) {
     try {
       await apiClient.put(`/api/admin/faculty/${id}`, { status: newStatus });
+      apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
       return true;
     } catch {
       return false;
@@ -117,6 +123,7 @@ export const adminService = {
   async removeFaculty(id) {
     try {
       const res = await apiClient.delete(`/api/admin/faculty/${id}`);
+      apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
       return { success: true, message: res?.message || 'Faculty member and associated faculty data removed successfully.' };
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Failed to remove faculty member.';
@@ -125,19 +132,29 @@ export const adminService = {
   },
 
   // Student View APIs (Admin view)
-  async getStudentList() {
+  async getStudentList(options = {}) {
     try {
-      const list = await apiClient.get('/api/admin/students');
+      const list = await apiClient.getCached('/api/admin/students', {
+        staleTimeMs: apiClient.CACHE_TTL.LIST,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (list || []).map(s => ({
         id: String(s.id),
+        userId: s.userId ?? null,
         rollNumber: s.rollNumber || s.studentId || s.student_id || String(s.id),
         name: s.fullName || s.name || s.full_name || '',
         email: s.email || '',
+        phone: s.phone || '',
         department: s.department || '',
+        course: s.course || '',
         semester: Number(s.semester || s.academicYear || 1),
         section: s.section || 'A',
-        faceRegistered: !!s.faceRegistered || s.enrollmentStatus === 'COMPLETED',
-        deviceRegistered: !!s.deviceRegistered || s.enrollmentStatus === 'COMPLETED',
+        faceRegistered: typeof s.faceRegistered === 'boolean' ? s.faceRegistered : null,
+        deviceRegistered: typeof s.deviceRegistered === 'boolean' ? s.deviceRegistered : null,
+        faceEnrollmentStatus: s.faceEnrollmentStatus || (s.faceRegistered === true ? 'COMPLETED' : s.faceRegistered === false ? 'PENDING' : 'UNAVAILABLE'),
+        deviceEnrollmentStatus: s.deviceEnrollmentStatus || (s.deviceRegistered === true ? 'COMPLETED' : s.deviceRegistered === false ? 'PENDING' : 'UNAVAILABLE'),
+        enrollmentStatus: s.enrollmentStatus || 'PENDING',
         status: s.status || 'ACTIVE',
       }));
     } catch {
@@ -146,30 +163,36 @@ export const adminService = {
   },
 
   async getStudentById(id) {
-    try {
-      const s = await apiClient.get(`/api/admin/students/${id}`);
-      if (!s) return null;
-      return {
-        id: String(s.id),
-        rollNumber: s.rollNumber || s.studentId || s.student_id || String(s.id),
-        name: s.fullName || s.name || s.full_name || '',
-        email: s.email || '',
-        department: s.department || '',
-        semester: Number(s.semester || s.academicYear || 1),
-        section: s.section || 'A',
-        faceRegistered: !!s.faceRegistered || s.enrollmentStatus === 'COMPLETED',
-        deviceRegistered: !!s.deviceRegistered || s.enrollmentStatus === 'COMPLETED',
-        status: s.status || 'ACTIVE',
-      };
-    } catch {
-      return null;
-    }
+    const s = await apiClient.get(`/api/admin/students/${id}`);
+    if (!s) return null;
+    return {
+      id: String(s.id),
+      userId: s.userId ?? null,
+      rollNumber: s.rollNumber || s.studentId || s.student_id || String(s.id),
+      name: s.fullName || s.name || s.full_name || '',
+      email: s.email || '',
+      phone: s.phone || '',
+      department: s.department || '',
+      course: s.course || '',
+      semester: Number(s.semester || s.academicYear || 1),
+      section: s.section || 'A',
+      faceRegistered: typeof s.faceRegistered === 'boolean' ? s.faceRegistered : null,
+      deviceRegistered: typeof s.deviceRegistered === 'boolean' ? s.deviceRegistered : null,
+      faceEnrollmentStatus: s.faceEnrollmentStatus || (s.faceRegistered === true ? 'COMPLETED' : s.faceRegistered === false ? 'PENDING' : 'UNAVAILABLE'),
+      deviceEnrollmentStatus: s.deviceEnrollmentStatus || (s.deviceRegistered === true ? 'COMPLETED' : s.deviceRegistered === false ? 'PENDING' : 'UNAVAILABLE'),
+      enrollmentStatus: s.enrollmentStatus || 'PENDING',
+      status: s.status || 'ACTIVE',
+    };
   },
 
   // Subject View APIs (Admin view)
-  async getSubjectList() {
+  async getSubjectList(options = {}) {
     try {
-      return await apiClient.get('/api/admin/subjects');
+      return await apiClient.getCached('/api/admin/subjects', {
+        staleTimeMs: apiClient.CACHE_TTL.SUBJECTS,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return [];
     }
@@ -184,9 +207,13 @@ export const adminService = {
   },
 
   // Fraud Monitoring APIs
-  async getFraudAlerts() {
+  async getFraudAlerts(options = {}) {
     try {
-      return await apiClient.get('/api/admin/fraud');
+      return await apiClient.getCached('/api/admin/fraud', {
+        staleTimeMs: apiClient.CACHE_TTL.FRAUD,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return [];
     }
@@ -201,34 +228,28 @@ export const adminService = {
   },
 
   // Settings APIs
-  async getSystemSettings() {
-    try {
-      return await apiClient.get('/api/admin/settings');
-    } catch {
-      return {
-        geoFencingRadiusMeters: 50,
-        faceRecognitionThreshold: 85,
-        qrCodeValiditySeconds: 30,
-        requireDeviceVerification: true,
-        allowProxyAppeal: true,
-        notifyOnCriticalFraud: true,
-      };
-    }
+  async getSystemSettings(options = {}) {
+    return await apiClient.getCached('/api/admin/settings', {
+      staleTimeMs: apiClient.CACHE_TTL.SETTINGS,
+      forceRefresh: options.forceRefresh,
+      signal: options.signal,
+    });
   },
 
   async updateSystemSettings(settings) {
-    try {
-      await apiClient.put('/api/admin/settings', settings);
-      return true;
-    } catch {
-      return false;
-    }
+    const res = await apiClient.put('/api/admin/settings', settings);
+    apiClient.invalidateCache(['/api/admin/settings', '/api/admin/activities']);
+    return res;
   },
 
   // Profile APIs
-  async getAdminProfile() {
+  async getAdminProfile(options = {}) {
     try {
-      return await apiClient.get('/api/admin/profile');
+      return await apiClient.getCached('/api/admin/profile', {
+        staleTimeMs: apiClient.CACHE_TTL.PROFILE,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
     } catch {
       return null;
     }
@@ -237,6 +258,7 @@ export const adminService = {
   async updateAdminProfile(data) {
     try {
       await apiClient.put('/api/admin/profile', data);
+      apiClient.invalidateCache(['/api/admin/profile', '/api/admin/activities']);
       return true;
     } catch {
       return false;
@@ -256,9 +278,13 @@ export const adminService = {
   },
 
   // Department Management APIs
-  async getDepartments() {
+  async getDepartments(options = {}) {
     try {
-      const res = await apiClient.get('/api/admin/departments');
+      const res = await apiClient.getCached('/api/admin/departments', {
+        staleTimeMs: apiClient.CACHE_TTL.DEPARTMENTS,
+        forceRefresh: options.forceRefresh,
+        signal: options.signal,
+      });
       return (res || []).map(d => ({
         id: String(d.id),
         name: d.name || '',
@@ -272,6 +298,7 @@ export const adminService = {
 
   async addDepartment(name, code) {
     const res = await apiClient.post('/api/admin/departments', { name, code });
+    apiClient.invalidateCache(['/api/admin/departments', '/api/departments', '/api/admin/activities']);
     return {
       id: String(res.id),
       name: res.name || '',
@@ -282,6 +309,7 @@ export const adminService = {
   async deleteDepartment(id) {
     try {
       const res = await apiClient.delete(`/api/admin/departments/${id}`);
+      apiClient.invalidateCache(['/api/admin/departments', '/api/departments', '/api/admin/activities']);
       return { success: true, message: res?.message || 'Department removed successfully.' };
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Failed to remove department.';

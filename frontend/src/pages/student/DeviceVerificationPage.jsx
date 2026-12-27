@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -14,6 +14,15 @@ export const DeviceVerificationPage = () => {
 
   const [status, setStatus] = useState('CHECKING');
   const [errorMessage, setErrorMessage] = useState(null);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     // Sequence Enforcement: Must complete QR, Face, and Location verification first
@@ -25,6 +34,63 @@ export const DeviceVerificationPage = () => {
       navigate('/student/verification/location');
     }
   }, [stepData.qrVerified, stepData.faceVerified, stepData.locationVerified, navigate]);
+
+  const runDeviceVerification = useCallback(async () => {
+    if (!activeSession) return;
+    setStatus('CHECKING');
+    setErrorMessage(null);
+
+    try {
+      const targetSessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id;
+      const result = await verificationService.verifyDevice(null, targetSessionId, stepData.attemptId);
+
+      if (result.status === 'VERIFIED' || result.isRecognized) {
+        updateStepData({
+          deviceVerified: true,
+          deviceStatus: 'VERIFIED',
+          rawDeviceStatus: 'DEVICE_RECOGNIZED',
+        });
+
+        setStatus('VERIFIED');
+
+        // Transition to Verification Summary step
+        if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = setTimeout(() => {
+          navigate('/student/verification/summary');
+        }, 800);
+      } else if (result.status === 'SUSPICIOUS') {
+        setStatus('SUSPICIOUS');
+        setErrorMessage(result.statusMessage || 'Device verification requires review.');
+        updateStepData({
+          deviceVerified: false,
+          deviceStatus: 'SUSPICIOUS',
+          rawDeviceStatus: result.rawStatus || 'NEW_DEVICE',
+        });
+      } else {
+        setStatus('FAILED');
+        setErrorMessage(result.statusMessage || 'Registered device mismatch detected. Contact your faculty to approve a device reset.');
+        updateStepData({
+          deviceVerified: false,
+          deviceStatus: 'FAILED',
+          rawDeviceStatus: result.rawStatus || 'DEVICE_MISMATCH',
+        });
+      }
+    } catch (err) {
+      setStatus('FAILED');
+      setErrorMessage(err?.message || 'Device verification failed.');
+      updateStepData({
+        deviceVerified: false,
+        deviceStatus: 'FAILED',
+        rawDeviceStatus: 'DEVICE_MISMATCH',
+      });
+    }
+  }, [activeSession, stepData.sessionId, stepData.attemptId, updateStepData, navigate]);
+
+  useEffect(() => {
+    if (activeSession && stepData.qrVerified && stepData.faceVerified && stepData.locationVerified) {
+      runDeviceVerification();
+    }
+  }, [activeSession, stepData.qrVerified, stepData.faceVerified, stepData.locationVerified, runDeviceVerification]);
 
   if (!activeSession) {
     return (
@@ -59,61 +125,6 @@ export const DeviceVerificationPage = () => {
     );
   }
 
-  const runDeviceVerification = async () => {
-    setStatus('CHECKING');
-    setErrorMessage(null);
-
-    try {
-      const targetSessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id;
-      const result = await verificationService.verifyDevice(null, targetSessionId, stepData.attemptId);
-
-      if (result.status === 'VERIFIED' || result.isRecognized) {
-        updateStepData({
-          deviceVerified: true,
-          deviceStatus: 'VERIFIED',
-          rawDeviceStatus: 'DEVICE_RECOGNIZED',
-        });
-
-        setStatus('VERIFIED');
-
-        // Transition to Verification Summary step
-        setTimeout(() => {
-          navigate('/student/verification/summary');
-        }, 800);
-      } else if (result.status === 'SUSPICIOUS') {
-        setStatus('SUSPICIOUS');
-        setErrorMessage(result.statusMessage || 'Device verification requires review.');
-        updateStepData({
-          deviceVerified: false,
-          deviceStatus: 'SUSPICIOUS',
-          rawDeviceStatus: result.rawStatus || 'NEW_DEVICE',
-        });
-      } else {
-        setStatus('FAILED');
-        setErrorMessage(result.statusMessage || 'Registered device mismatch detected. Contact your faculty to approve a device reset.');
-        updateStepData({
-          deviceVerified: false,
-          deviceStatus: 'FAILED',
-          rawDeviceStatus: result.rawStatus || 'DEVICE_MISMATCH',
-        });
-      }
-    } catch (err) {
-      setStatus('FAILED');
-      setErrorMessage(err?.message || 'Device verification failed.');
-      updateStepData({
-        deviceVerified: false,
-        deviceStatus: 'FAILED',
-        rawDeviceStatus: 'DEVICE_MISMATCH',
-      });
-    }
-  };
-
-  useEffect(() => {
-    if (stepData.qrVerified && stepData.faceVerified && stepData.locationVerified) {
-      runDeviceVerification();
-    }
-  }, [stepData.qrVerified, stepData.faceVerified, stepData.locationVerified]);
-
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
       <PageHeader
@@ -133,7 +144,7 @@ export const DeviceVerificationPage = () => {
 
       <Card title="Device Verification">
         <div className="p-6 text-center space-y-6">
-          <div className="w-16 h-16 rounded-full bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-600 dark:text-sky-400 flex items-center justify-center mx-auto">
+          <div className="w-16 h-16 rounded-full bg-[#191F09] border border-[#D4FF00]/25 text-[#D4FF00] flex items-center justify-center mx-auto">
             {status === 'CHECKING' ? (
               <RefreshCw className="w-8 h-8 animate-spin" />
             ) : status === 'VERIFIED' ? (

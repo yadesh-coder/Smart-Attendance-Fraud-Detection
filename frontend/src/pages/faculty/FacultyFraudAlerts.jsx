@@ -86,59 +86,50 @@ export const FacultyFraudAlerts = () => {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left border-collapse table-auto">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <th className="p-3.5">Student</th>
-                  <th className="p-3.5">Student ID</th>
-                  <th className="p-3.5">Subject</th>
-                  <th className="p-3.5">Session</th>
-                  <th className="p-3.5">Date</th>
-                  <th className="p-3.5">Time</th>
-                  <th className="p-3.5">Attendance Status</th>
-                  <th className="p-3.5">Fraud Status</th>
-                  <th className="p-3.5">Risk Level</th>
-                  <th className="p-3.5 text-right">Action</th>
+                <tr className="border-b border-[#272A2E] bg-[#111315] text-[11px] font-semibold text-[#9CA3AF] uppercase tracking-wider">
+                  <th className="py-3 px-3">Student</th>
+                  <th className="py-3 px-3">Subject / Session</th>
+                  <th className="py-3 px-3">Date & Time</th>
+                  <th className="py-3 px-3">Attendance</th>
+                  <th className="py-3 px-3">Fraud</th>
+                  <th className="py-3 px-3">Risk</th>
+                  <th className="py-3 px-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+              <tbody className="divide-y divide-[#232629] text-xs">
                 {filteredAlerts.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">
-                      {a.studentName}
+                  <tr key={a.id} className="hover:bg-[#1A1D21] transition-colors">
+                    <td className="py-3 px-3">
+                      <div className="font-semibold text-[#F5F5F5]">{a.studentName}</div>
+                      <div className="font-mono text-[11px] text-[#9CA3AF]">{a.studentRoll}</div>
                     </td>
-                    <td className="p-3.5 font-mono text-[11px] text-slate-500">
-                      {a.studentRoll}
+                    <td className="py-3 px-3">
+                      <div className="font-medium text-[#E4E4E7]">{a.subjectName || a.subjectCode || 'N/A'}</div>
+                      <div className="font-mono text-[11px] text-[#9CA3AF]">{a.sessionId}</div>
                     </td>
-                    <td className="p-3.5 font-semibold text-slate-800 dark:text-slate-200">
-                      {a.subjectName || a.subjectCode || 'N/A'}
+                    <td className="py-3 px-3 text-[#A1A1AA] whitespace-nowrap">
+                      <div className="tabular-nums">{a.sessionDate || a.timestamp?.split('T')[0] || 'N/A'}</div>
+                      <div className="font-mono text-[11px] text-[#9CA3AF] tabular-nums">{a.sessionTime || a.timestamp?.split('T')[1]?.substring(0, 5) || 'N/A'}</div>
                     </td>
-                    <td className="p-3.5 font-mono text-[11px] text-slate-500">
-                      {a.sessionId}
+                    <td className="py-3 px-3">
+                      <StatusBadge status={a.attendanceStatus || (a.fraudStatus === 'SAFE' ? 'PRESENT' : a.fraudStatus === 'REJECTED' ? 'REJECTED' : 'SUSPICIOUS')} />
                     </td>
-                    <td className="p-3.5 text-slate-600 dark:text-slate-400">
-                      {a.sessionDate || a.timestamp?.split('T')[0] || 'N/A'}
+                    <td className="py-3 px-3">
+                      <FraudStatusBadge status={a.decision || a.fraudStatus || 'PENDING'} />
                     </td>
-                    <td className="p-3.5 text-slate-600 dark:text-slate-400 font-mono">
-                      {a.sessionTime || a.timestamp?.split('T')[1]?.substring(0, 5) || 'N/A'}
+                    <td className="py-3 px-3">
+                      <RiskBadge riskLevel={a.riskLevel} />
                     </td>
-                    <td className="p-3.5">
-                      <StatusBadge status={a.attendanceStatus || 'PENDING_REVIEW'} />
-                    </td>
-                    <td className="p-3.5">
-                      <FraudStatusBadge status={a.fraudStatus || 'SUSPICIOUS'} />
-                    </td>
-                    <td className="p-3.5">
-                      <RiskBadge riskLevel={a.riskLevel || (a.severity === 'CRITICAL' ? 'HIGH' : a.severity || 'MEDIUM')} />
-                    </td>
-                    <td className="p-3.5 text-right">
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
                       <Button
                         variant="outline"
                         size="sm"
-                        icon={<Eye className="w-3.5 h-3.5" />}
+                        icon={<Eye className="w-3.5 h-3.5 text-[#D4FF00]" />}
                         onClick={() => navigate(`/faculty/fraud-alerts/${a.id}`)}
                       >
-                        View Details
+                        View
                       </Button>
                     </td>
                   </tr>
