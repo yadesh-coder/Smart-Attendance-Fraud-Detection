@@ -147,6 +147,15 @@ export const LoginPage = () => {
             </div>
 
             <div className="bg-[#17191B] border border-[#303236] rounded-2xl p-6 sm:p-7 space-y-5">
+              {import.meta.env?.VITE_BACKEND_MODE === 'public' && !import.meta.env?.VITE_API_BASE_URL && (
+                <div className="p-3.5 rounded-xl bg-[#D4FF00]/8 border border-[#D4FF00]/25 text-[#D4FF00] text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Public preview — backend services are offline between scheduled demonstrations. Live sign-in requires an active demonstration session.
+                  </span>
+                </div>
+              )}
+
               {(formError || error) && (
                 <div className="p-3.5 rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />

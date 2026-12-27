@@ -15,6 +15,8 @@
 param(
   [ValidateSet('tidb', 'local')]
   [string]$Profile = 'tidb',
+  [string]$SchemaPrefix = '',
+  [switch]$RequireSchemaPrefix,
   [switch]$StartFrontend,
   [switch]$DisableAutoAbsent
 )
@@ -24,6 +26,17 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PidFile  = Join-Path $env:TEMP 'smart-attendance-local-pids.json'
 $LogDir   = Join-Path $env:TEMP 'smart-attendance-local-logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+
+# Effective schema prefix validation (never allow accidental unprefixed fallback)
+$EffectivePrefix = if ($SchemaPrefix) { $SchemaPrefix } elseif ($env:DB_SCHEMA_PREFIX) { $env:DB_SCHEMA_PREFIX } else { '' }
+if ($RequireSchemaPrefix -and [string]::IsNullOrWhiteSpace($EffectivePrefix)) {
+  Write-Host "ERROR: -RequireSchemaPrefix was set, but no schema prefix was provided (e.g. demo_)." -ForegroundColor Red
+  exit 1
+}
+if (-not [string]::IsNullOrWhiteSpace($EffectivePrefix) -and $EffectivePrefix -notmatch '^[a-zA-Z][a-zA-Z0-9]*_$') {
+  Write-Host "ERROR: Invalid schema prefix '$EffectivePrefix'. Must match ^[a-zA-Z][a-zA-Z0-9]*_$ (e.g. demo_)." -ForegroundColor Red
+  exit 1
+}
 
 # Validate required environment variables for TiDB profile
 if ($Profile -eq 'tidb') {
@@ -40,8 +53,14 @@ if ($Profile -eq 'tidb') {
   }
 }
 
+if ([string]::IsNullOrWhiteSpace($env:JWT_SECRET) -or ([System.Text.Encoding]::UTF8.GetByteCount($env:JWT_SECRET) -lt 32)) {
+  Write-Host "ERROR: JWT_SECRET environment variable must be set and at least 32 bytes long." -ForegroundColor Red
+  Write-Host "Generate one securely in PowerShell without printing it to logs or Git."
+  exit 1
+}
+
 if ([string]::IsNullOrWhiteSpace($env:INTERNAL_SERVICE_SECRET)) {
-  Write-Host "WARNING: INTERNAL_SERVICE_SECRET is not set. Internal service-to-service calls (auto-absent, faculty names) will be denied." -ForegroundColor Yellow
+  Write-Host "WARNING: INTERNAL_SERVICE_SECRET is not set. Internal service-to-service calls (fraud evaluation, enrollment storage, auto-absent, faculty names) will be denied." -ForegroundColor Yellow
 }
 
 if ([string]::IsNullOrWhiteSpace($env:JAVA_HOME) -and -not (Get-Command java -ErrorAction SilentlyContinue)) {
@@ -95,11 +114,14 @@ function Start-JavaService([string]$Name, [int]$Port, [string]$BaseDb) {
     throw "Executable JAR not found for $Name in $jarDir. Run 'mvn clean package -DskipTests' first."
   }
 
-  $prefix = if ($env:DB_SCHEMA_PREFIX) { $env:DB_SCHEMA_PREFIX } else { '' }
+  $prefix = if ($SchemaPrefix) { $SchemaPrefix } elseif ($env:DB_SCHEMA_PREFIX) { $env:DB_SCHEMA_PREFIX } else { '' }
   $envBackup = @{}
   $varsToSet = @{
     'SERVER_PORT' = "$Port"
+    'SERVER_ADDRESS' = '127.0.0.1'
     'SPRING_PROFILES_ACTIVE' = $Profile
+    'DB_SCHEMA_PREFIX' = $prefix
+    'ATTENDANCE_DB_TIMEZONE' = if ($env:ATTENDANCE_DB_TIMEZONE) { $env:ATTENDANCE_DB_TIMEZONE } else { 'UTC' }
     'EUREKA_CLIENT_SERVICEURL_DEFAULTZONE' = 'http://127.0.0.1:8761/eureka/'
     'EUREKA_INSTANCE_IP_ADDRESS' = '127.0.0.1'
     'EUREKA_INSTANCE_PREFER_IP_ADDRESS' = 'true'
@@ -166,19 +188,23 @@ foreach ($s in $services) {
 
 # 3. Start Python ML service
 if (-not (Test-PortOpen 8090)) {
-  $prefix = if ($env:DB_SCHEMA_PREFIX) { $env:DB_SCHEMA_PREFIX } else { '' }
+  $prefix = if ($SchemaPrefix) { $SchemaPrefix } elseif ($env:DB_SCHEMA_PREFIX) { $env:DB_SCHEMA_PREFIX } else { '' }
   $mlEnvBackup = @{
     'PORT' = [Environment]::GetEnvironmentVariable('PORT', 'Process')
     'DB_NAME' = [Environment]::GetEnvironmentVariable('DB_NAME', 'Process')
     'MYSQL_DATABASE' = [Environment]::GetEnvironmentVariable('MYSQL_DATABASE', 'Process')
+    'MYSQL_DB_PREFIX' = [Environment]::GetEnvironmentVariable('MYSQL_DB_PREFIX', 'Process')
     'MYSQL_SSL_VERIFY_IDENTITY' = [Environment]::GetEnvironmentVariable('MYSQL_SSL_VERIFY_IDENTITY', 'Process')
     'EUREKA_SERVER' = [Environment]::GetEnvironmentVariable('EUREKA_SERVER', 'Process')
+    'ATTENDANCE_DB_TIMEZONE' = [Environment]::GetEnvironmentVariable('ATTENDANCE_DB_TIMEZONE', 'Process')
   }
   $env:PORT = '8090'
   $env:DB_NAME = "${prefix}attendance_ml_db"
   $env:MYSQL_DATABASE = "${prefix}attendance_ml_db"
+  $env:MYSQL_DB_PREFIX = $prefix
   $env:MYSQL_SSL_VERIFY_IDENTITY = if ($Profile -eq 'tidb') { 'true' } else { 'false' }
   $env:EUREKA_SERVER = 'http://127.0.0.1:8761/eureka/'
+  $env:ATTENDANCE_DB_TIMEZONE = if ($env:ATTENDANCE_DB_TIMEZONE) { $env:ATTENDANCE_DB_TIMEZONE } else { 'UTC' }
   try {
     $mlProc = Start-Process -FilePath $MlPython -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8090' -WorkingDirectory (Join-Path $RepoRoot 'backend\ml-service') -RedirectStandardOutput (Join-Path $LogDir 'ml-service.log') -RedirectStandardError (Join-Path $LogDir 'ml-service.err.log') -PassThru -WindowStyle Hidden
     $existingPids['ml-service'] = $mlProc.Id

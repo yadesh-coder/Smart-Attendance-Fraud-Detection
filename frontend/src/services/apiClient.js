@@ -764,6 +764,16 @@ async function request(
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${cleanEndpoint}`;
 
+  const isPublicOffline =
+    import.meta.env?.VITE_BACKEND_MODE === 'public' && !baseUrl;
+  if (isPublicOffline && cleanEndpoint.startsWith('/api/')) {
+    throw new ApiError(
+      'Backend service is currently offline for this public preview. Live authentication and attendance verification are available only during scheduled demonstrations.',
+      503,
+      { backendUnavailable: true }
+    );
+  }
+
   const method = (options.method || 'GET').toUpperCase();
   // Demo mode is strictly opt-in via build-time flag and NEVER triggered by hostname or real API errors.
   const isDemoMode = import.meta.env?.VITE_DEMO_MODE === 'true';
@@ -821,6 +831,20 @@ async function request(
         // Body is not JSON
       }
 
+      const contentType = response.headers.get('content-type') || '';
+      const isStaticHostApiFallback =
+        cleanEndpoint.startsWith('/api/') &&
+        [404, 405].includes(response.status) &&
+        !contentType.includes('application/json') &&
+        !baseUrl;
+      if (isStaticHostApiFallback) {
+        throw new ApiError(
+          'Backend service is currently unavailable. Please try again during a scheduled live demonstration.',
+          503,
+          { backendUnavailable: true }
+        );
+      }
+
       switch (response.status) {
         case 400: errorMessage = errorMessage || 'Bad Request'; break;
         case 401: errorMessage = errorMessage || 'Unauthorized access'; break;
@@ -858,6 +882,13 @@ async function request(
       cleanup();
       await new Promise((r) => setTimeout(r, 350));
       return request(endpoint, options, attempt + 1);
+    }
+    if (!(err instanceof ApiError) && err instanceof TypeError) {
+      throw new ApiError(
+        'Unable to reach the backend service. Please verify that the live demonstration backend is running.',
+        503,
+        { backendUnavailable: true }
+      );
     }
     throw err;
   } finally {

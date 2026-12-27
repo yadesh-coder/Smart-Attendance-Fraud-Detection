@@ -1,0 +1,2 @@
+# Cloudflare Pages SPA fallback routing — ensures direct visits & refreshes work for all routes
+/*  /index.html  200
