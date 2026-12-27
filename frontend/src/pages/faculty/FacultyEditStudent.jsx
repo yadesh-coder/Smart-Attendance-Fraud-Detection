@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useParams, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -8,7 +9,7 @@ import { facultyService } from '../../services/facultyService';
 import { departmentService } from '../../services/departmentService';
 import { ArrowLeft, Save, AlertCircle, Lock } from 'lucide-react';
 
-export const FacultyEditStudent = () => {
+const FacultyEditStudentInner = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { addToast } = useToast();
@@ -264,3 +265,16 @@ export const FacultyEditStudent = () => {
     </div>
   );
 };
+
+export const FacultyEditStudent = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Edit Student"
+      subtitle="Student record modification."
+      feature="Student editing"
+      backPath="/faculty/students"
+      backLabel="Back to Students"
+    />
+  ) : (
+    <FacultyEditStudentInner />
+  );

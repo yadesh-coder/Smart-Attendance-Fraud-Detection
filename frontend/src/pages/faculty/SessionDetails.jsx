@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { SessionQRCode } from '../../components/common/SessionQRCode';
 import { useToast } from '../../context/ToastContext';
@@ -271,6 +272,8 @@ export const SessionDetails = () => {
                 variant="outline"
                 size="sm"
                 icon={<StopCircle className="w-4 h-4" />}
+                disabled={isCloudDemoMode()}
+                title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
                 onClick={() => setShowCloseModal(true)}
               >
                 Close Session

@@ -51,6 +51,8 @@ export const AuthProvider = ({ children }) => {
           return;
         }
         if (err?.status === 401 || err?.status === 403) {
+          clearQueryCache();
+          setCacheUserScope(null);
           localStorage.removeItem('smart_attendance_token');
           localStorage.removeItem('smart_attendance_user');
           setUser(null);

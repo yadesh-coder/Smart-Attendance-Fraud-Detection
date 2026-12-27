@@ -79,6 +79,12 @@ export const DashboardLayout = () => {
           isSidebarExpanded={isDesktop ? !sidebarCollapsed : sidebarOpen}
         />
 
+        {import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo' && (
+          <div className="border-b border-[#303236] bg-[#14170D] px-4 sm:px-6 lg:px-8 py-1.5 text-[11px] text-[#D4FF00] flex items-center justify-between gap-2">
+            <span>Read-only cloud demo · Write, biometric, GPS &amp; ML actions are available during a live demonstration.</span>
+          </div>
+        )}
+
         <main
           className={`flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0 ${
             isStudent ? 'pb-24 lg:pb-8' : ''

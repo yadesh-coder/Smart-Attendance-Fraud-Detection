@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -28,7 +29,7 @@ const QUALITY_STYLES = {
   UNKNOWN: 'border-[#272A2E] bg-[#14171A] text-[#9CA3AF]',
 };
 
-export const CreateAttendanceSession = () => {
+const CreateAttendanceSessionInner = () => {
   const navigate = useNavigate();
   const { addToast } = useToast();
   const gps = useHighAccuracyLocation({ timeoutMs: 20000, goodAccuracyMeters: 25, maxAccuracyMeters: 200 });
@@ -446,3 +447,16 @@ export const CreateAttendanceSession = () => {
     </div>
   );
 };
+
+export const CreateAttendanceSession = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Create Attendance Session"
+      subtitle="Session creation and classroom GPS setup."
+      feature="Session creation and classroom GPS capture"
+      backPath="/faculty/sessions"
+      backLabel="Back to Sessions"
+    />
+  ) : (
+    <CreateAttendanceSessionInner />
+  );

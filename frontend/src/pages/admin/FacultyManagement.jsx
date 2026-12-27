@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { EmptyState } from '../../components/common/EmptyState';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ErrorState } from '../../components/common/ErrorState';
@@ -261,6 +262,8 @@ export const FacultyManagement = () => {
             variant="outline"
             size="sm"
             icon={<Edit className="w-3.5 h-3.5" />}
+            disabled={isCloudDemoMode()}
+            title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
             onClick={() => navigate(`/admin/faculty/${f.id}/edit`)}
           >
             Edit
@@ -279,6 +282,8 @@ export const FacultyManagement = () => {
               variant="danger"
               size="sm"
               icon={<Trash2 className="w-3.5 h-3.5" />}
+              disabled={isCloudDemoMode()}
+              title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
               onClick={() => handleOpenDeleteModal(f)}
               aria-haspopup="dialog"
               aria-expanded={selectedFacultyId === f.id}
@@ -301,12 +306,18 @@ export const FacultyManagement = () => {
             variant="primary"
             size="sm"
             icon={<UserPlus className="w-4 h-4" />}
+            disabled={isCloudDemoMode()}
+            title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
             onClick={() => navigate('/admin/faculty/add')}
           >
             Add Faculty
           </Button>
         }
       />
+
+      {isCloudDemoMode() && (
+        <CloudDemoBanner compact feature="Faculty creation, editing, and removal" />
+      )}
 
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
         <SearchBar value={search} onChange={setSearch} placeholder="Search faculty by ID, name, or email..." />

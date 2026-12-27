@@ -156,6 +156,15 @@ export const LoginPage = () => {
                 </div>
               )}
 
+              {import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo' && (
+                <div className="p-3.5 rounded-xl bg-[#D4FF00]/8 border border-[#D4FF00]/25 text-[#D4FF00] text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Read-only cloud demo — explore dashboards with synthetic data. Write, biometric, GPS, and ML actions are available during a live demonstration.
+                  </span>
+                </div>
+              )}
+
               {(formError || error) && (
                 <div className="p-3.5 rounded-xl bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -192,7 +201,9 @@ export const LoginPage = () => {
                   isLoading={isLoading}
                   icon={<ArrowRight className="w-4 h-4" />}
                 >
-                  Sign In
+                  {isLoading && import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo'
+                    ? 'Starting demo server...'
+                    : 'Sign In'}
                 </Button>
               </form>
             </div>

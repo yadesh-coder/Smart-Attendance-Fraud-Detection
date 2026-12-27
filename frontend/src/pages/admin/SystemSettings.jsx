@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { FormInput } from '../../components/forms/FormInput';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { useToast } from '../../context/ToastContext';
@@ -249,11 +250,14 @@ export const SystemSettings = () => {
         <Button
           type="submit"
           variant="primary"
-          disabled={saving}
+          disabled={saving || isCloudDemoMode()}
           icon={<Save className="w-4 h-4" />}
         >
           {saving ? 'Saving...' : 'Save System Settings'}
         </Button>
+        {isCloudDemoMode() && (
+          <CloudDemoBanner compact feature="Saving administrative settings" />
+        )}
       </form>
     </div>
   );

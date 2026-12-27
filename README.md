@@ -1,640 +1,342 @@
 # Smart Attendance Fraud Detection System
 
-> **Multi-signal academic attendance verification and fraud prevention platform** combining time-bound dynamic QR sessions, InsightFace ArcFace biometric recognition, Haversine GPS geofencing, cryptographic device fingerprinting, deterministic fraud rules, and IsolationForest anomaly scoring on a Java 17 Spring Boot microservice and Python FastAPI architecture.
+A multi-signal academic attendance verification and fraud prevention platform built with **10 Java Spring Boot microservices**, a **Python FastAPI ML service**, a **React 19 + Vite web frontend**, and **TiDB Cloud Starter (MySQL 8.0-compatible)**.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Java](https://img.shields.io/badge/Java-17-orange.svg)](#9-technology-stack)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen.svg)](#9-technology-stack)
-[![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2023.0.3-brightgreen.svg)](#9-technology-stack)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](#9-technology-stack)
-[![React](https://img.shields.io/badge/React-19.0.1-61DAFB.svg)](#9-technology-stack)
-[![Vite](https://img.shields.io/badge/Vite-6.2.3-646CFF.svg)](#9-technology-stack)
-[![MySQL](https://img.shields.io/badge/MySQL-8.0%2B-4479A1.svg)](#13-database-architecture)
+Instead of trusting a single client-reported check-in, every attendance attempt passes through server-authoritative verification—time-bound QR/code validation, ArcFace facial recognition, Haversine GPS geofencing, and SHA-256 device fingerprinting—evaluated by deterministic fraud rules (`R1`–`R9`) and `IsolationForest` anomaly scoring.
 
----
-
-## Table of Contents
-
-1. [Project Title and Introduction](#1-project-title-and-introduction)
-2. [Project Overview](#2-project-overview)
-3. [Problem Statement](#3-problem-statement)
-4. [Project Objectives](#4-project-objectives)
-5. [Key Features](#5-key-features)
-6. [User Roles and Responsibilities](#6-user-roles-and-responsibilities)
-7. [Attendance Verification Mechanisms](#7-attendance-verification-mechanisms)
-8. [Fraud Detection System](#8-fraud-detection-system)
-9. [Technology Stack](#9-technology-stack)
-10. [System Architecture](#10-system-architecture)
-11. [Microservices Architecture](#11-microservices-architecture)
-12. [Project Folder Structure](#12-project-folder-structure)
-13. [Database Architecture](#13-database-architecture)
-14. [Authentication and Authorization](#14-authentication-and-authorization)
-15. [Attendance Workflow](#15-attendance-workflow)
-16. [Fraud Detection Workflow](#16-fraud-detection-workflow)
-17. [API Overview](#17-api-overview)
-18. [Installation and Setup Instructions](#18-installation-and-setup-instructions)
-19. [Environment Configuration](#19-environment-configuration)
-20. [Running the Application](#20-running-the-application)
-21. [Testing](#21-testing)
-22. [Application Screenshots](#22-application-screenshots)
-23. [Security Features](#23-security-features)
-24. [Future Enhancements](#24-future-enhancements)
-25. [Author Information](#25-author-information)
+[![Public Preview](https://img.shields.io/badge/Public%20Preview-Cloudflare%20Pages-F38020?logo=cloudflare&logoColor=white)](https://smart-attendance-fraud-detection.pages.dev/)
+[![Java](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white)](#technology-stack)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-6DB33F?logo=springboot&logoColor=white)](#technology-stack)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](#technology-stack)
+[![React](https://img.shields.io/badge/React-19.0.1-61DAFB?logo=react&logoColor=black)](#technology-stack)
+[![TiDB](https://img.shields.io/badge/TiDB%20Cloud-MySQL%208.0-E30C34)](#database-architecture)
 
 ---
 
-## 1. Project Title and Introduction
+## Live Preview & Deployment Transparency
 
-**Smart Attendance Fraud Detection System** is a full-stack distributed web platform designed to eliminate proxy check-ins ("buddy punching"), off-campus location spoofing, and shared-device attendance abuse in academic institutions.
+- **Public Frontend Preview (24/7 HTTPS):** [https://smart-attendance-fraud-detection.pages.dev/](https://smart-attendance-fraud-detection.pages.dev/)
+- **Deployment Model:** **Card-free (₹0/month) hybrid architecture**—not a 24/7 cloud-hosted backend.
 
-Instead of trusting a single check-in signal from a client browser, the platform enforces a four-stage **server-authoritative verification pipeline**—QR/session validation, 512-dimensional ArcFace facial matching, server-validated GPS geofencing, and SHA-256 device fingerprint matching—before persisting final attendance records and scoring behavioral anomalies with `IsolationForest`.
-
----
-
-## 2. Project Overview
-
-The system is architected around **12 independently runnable runtime components**:
-
-- **Netflix Eureka Server (`8761`)** for service registration and discovery.
-- **Spring Cloud Gateway (`8081`)** acting as the centralized CORS-enabled reverse proxy for frontend-to-backend traffic.
-- **8 Domain Spring Boot Microservices (`8082`–`8089`)** managing authentication, faculty/admin governance, student onboarding, attendance sessions, face verification, device verification, geolocation verification, and deterministic fraud assessment across isolated MySQL databases.
-- **Python FastAPI ML Service (`8090`)** powering InsightFace (`buffalo_sc` / ArcFace) biometric embedding extraction and scikit-learn `IsolationForest` anomaly prediction.
-- **React 19 + Vite Web Application (`3000`)** providing role-scoped portals for Admins, Faculty, and Students with a collapsible navigation sidebar and step-by-step live attendance verification UI.
-
----
-
-## 3. Problem Statement
-
-Conventional classroom and digital attendance systems suffer from critical integrity vulnerabilities:
-
-- **Proxy Attendance & Shared Links:** Static sign-in links or predictable codes allow absent students to be marked present by peers.
-- **Client-Side Status Spoofing:** Applications that allow frontend clients to self-report `"verified"` statuses can be bypassed with modified API requests.
-- **Location Spoofing & Stale GPS Submissions:** Missing timestamp freshness checks or client-supplied geofence radii allow off-campus attendance submissions.
-- **Uncontrolled Device Switching:** Lack of binding between student accounts and registered hardware profiles enables one device to check in for multiple accounts or silently overwrite enrolled devices.
-- **Limited Audit Visibility:** Traditional systems record binary `Present`/`Absent` states without capturing rule-level diagnostic evidence or anomaly risk scores for faculty review.
-
----
-
-## 4. Project Objectives
-
-- Enforce **multi-factor attendance verification** combining session QR/code checks, facial recognition, geolocation, and device fingerprinting.
-- Prevent **client-side verification tampering** via server-authoritative signal reporting (`X-Service-Auth`) between verification microservices and the Attendance Service.
-- Isolate domain responsibilities across **stateless JWT-secured microservices** with strict role-based access control (`ADMIN`, `FACULTY`, `STUDENT`).
-- Pair **deterministic fraud rules (`R1`–`R8`)** with unsupervised **IsolationForest ML anomaly detection** to evaluate risk cleanly without allowing an ML score to override mandatory biometric or location failures.
-- Provide **role-specific academic management dashboards** with live session rosters, attendance histories, and actionable fraud alert inspection.
-
----
-
-## 5. Key Features
-
-- **Server-Authoritative Multi-Signal Verification:** Individual microservices (`face-service`, `device-service`, `location-service`) independently report signed internal verification signals (`POST /api/attendance/internal/verification-signals`) so frontend payloads cannot falsify verification states.
-- **Biometric Face Enrollment & Verification:** InsightFace `buffalo_sc` (SCRFD face detector + ArcFace `w600k_mbf.onnx` recognizer) extracts normalized 512-dimensional face embeddings and compares live captures using a cosine similarity threshold (`0.82`), enforcing single-face detection.
-- **Haversine Geolocation & Anti-Replay Validation:** Validates coordinate bounds, non-null GPS accuracy (`<= 200 m`), timestamp freshness (`-60 s` to `+300 s`), boundary uncertainty, and distance against the faculty-anchored session radius.
-- **Tamper-Resistant Device Binding:** Computes a per-student salted SHA-256 device fingerprint hash from normalized browser/hardware attributes, rejects cross-account device sharing, and blocks silent device overwrites unless faculty explicitly approve a reset (`POST /api/faculty/students/{id}/device/reset`).
-- **Deterministic Fraud Engine + ML Anomaly Scoring:** Evaluates 8 explicit fraud/completeness rules (`R1`–`R8`) to emit `SAFE`, `SUSPICIOUS`, `REJECTED`, or `PENDING` decisions alongside `IsolationForest` feature extraction and anomaly scores (`NORMAL` / `ANOMALOUS`).
-- **Dynamic Time-Bound Attendance Sessions:** Faculty generate live sessions anchored with GPS coordinates, configurable radius, randomized UUID QR tokens (SHA-256 hashed), and short attendance codes with automatic expiration (`Asia/Kolkata` timezone checks).
-- **Mandatory First-Login Password Change:** Auth JWTs carry a `mustChangePassword` claim enforced across Spring Security filters and FastAPI dependencies until the user updates their initial credentials.
-- **Two-Mode Responsive UI:** Public landing page, clean RBAC login without hardcoded demo shortcuts, and a desktop-persistent collapsible icon-rail sidebar (`68px` ↔ `256px`) plus mobile slide-over drawer.
-
----
-
-## 6. User Roles and Responsibilities
-
-### Student
-- Sign in with institutional credentials (`STUDENT` role), update temporary password on first login if flagged, and complete 4-step biometric & hardware onboarding (`FirstTimeSetup`).
-- Browse live active attendance sessions for assigned subjects and complete the ordered 4-step check-in flow:
-  1. Dynamic QR scan or attendance code entry
-  2. Live camera face verification
-  3. High-accuracy GPS location check
-  4. Registered device fingerprint verification
-- Review verification results (`PRESENT`, `PENDING_REVIEW`, `REJECTED`, `PENDING`), personal attendance history, and profile/enrollment status.
-
-### Faculty
-- Manage assigned students (provision accounts, update profiles, and approve device reset requests) and subjects/student-subject enrollments.
-- Create, start, monitor, and close live attendance sessions anchored to verified classroom GPS coordinates and allowed radius.
-- Display dynamic session QR codes and manual attendance codes.
-- Inspect real-time session attendance rosters, participation analytics, attendance reports, and detailed fraud alerts with triggered rule breakdowns.
-
-### Admin
-- Manage system-wide faculty accounts (`POST/GET/PUT/DELETE /api/admin/faculty`) and view student/subject inventories.
-- Configure and manage academic departments (`CSE`, `IT`, `EEE`, `ECE`, `ME`, custom additions) and global platform settings.
-- Monitor system metrics, recent audit activities, and cross-department fraud monitoring alerts.
-
----
-
-## 7. Attendance Verification Mechanisms
-
-### 1. Time-Bound QR Verification
-- Handled by **Attendance Service (`8085`)** via `POST /api/student/attendance/verify-qr` and `POST /api/student/attendance/verify-code`.
-- Sessions generate a `QR_<UUID>` token whose SHA-256 digest is persisted in `attendance_sessions` alongside `qr_issued_at` and `qr_expires_at`, plus an attendance session code fallback.
-- Rejects inactive, closed, or expired sessions and creates/updates an `AttendanceVerificationAttemptEntity` (`ATTEMPT_...`) for the authenticated student.
-
-### 2. Face Verification
-- Orchestrated by **Face Service (`8086`)** (`POST /api/student/face/enroll`, `POST /api/student/face/verify`) calling **Student Service (`8084`)** for stored templates and **ML Service (`8090`)** (`POST /api/ml/face/embedding`) for live feature extraction.
-- **Detection & Recognition Pipeline:** OpenCV decodes submitted JPEG/Base64 frames; InsightFace `buffalo_sc` runs SCRFD face detection (`det_size=(640, 640)`) and extracts L2-normalized 512-dimensional ArcFace embeddings (`w600k_mbf.onnx`).
-- **Strict Enforcement:**
-  - `0` faces detected → `FACE_NOT_DETECTED`
-  - `> 1` face detected → `MULTIPLE_FACES_DETECTED`
-  - Missing enrollment → `FACE_ENROLLMENT_REQUIRED`
-  - ML service unreachable → explicit `SERVICE_UNAVAILABLE` (never converted into a false mismatch)
-  - Cosine similarity `< 0.82` → `FACE_MISMATCH`; `>= 0.82` → `FACE_MATCH`.
-- **Multi-Sample Enrollment:** Supports averaging and L2-renormalizing multiple valid samples into a single stored 512-D template.
-
-### 3. GPS Location Verification
-- Handled by **Location Service (`8088`)** via `POST /api/student/location/verify`.
-- Retrieves authoritative faculty-configured `latitude`, `longitude`, and `allowedRadiusMeters` directly from `attendance-service` (students cannot override the session radius).
-- **Validation Gates:**
-  - Valid latitude (`[-90, 90]`) and longitude (`[-180, 180]`), rejecting `null`/`NaN`/`Infinity`.
-  - Non-null, non-negative GPS accuracy (`<= 200.0 m`).
-  - Anti-replay timestamp freshness window: rejects missing timestamps, timestamps older than `300,000 ms` (5 minutes), or timestamps `> 60,000 ms` in the future (`LOCATION_STALE`).
-  - Computes distance using the **Haversine formula** (`EARTH_RADIUS_METERS = 6,371,000`) and detects boundary uncertainty when a student is near the edge (`> 80%` radius) with large accuracy error (`distance + 0.5 * accuracy > radius + 15 m`), emitting `LOCATION_UNCERTAIN`.
-  - Logs every check into `location_verification_attempts`.
-
-### 4. Device Fingerprint Verification
-- Handled by **Device Service (`8087`)** via `POST /api/student/device/enroll` and `POST /api/student/device/verify`.
-- Collects browser/device metadata (`userAgent`, `platform`, `language`, `screenDimensions`, `timezone`, `hardwareConcurrency`, `deviceMemory`, `touchSupport`) and generates a privacy-preserving **SHA-256 hash** scoped to the student email (`canonicalSignals + studentEmail`), never returning raw hashes to the frontend.
-- Blocks cross-account device sharing (`409 CONFLICT`) and prevents silent overwrite of an already-bound device; changed devices require a faculty-triggered device reset (`RESET_REQUIRED`) before re-enrollment.
-
----
-
-## 8. Fraud Detection System
-
-**FRAUD-SERVICE (`8089`)** is the authoritative rule decision engine, complemented by **ML-SERVICE (`8090`)** anomaly scoring:
-
-### Deterministic Fraud Rules (`FraudRuleEngine.java`)
-
-| Rule Code | Trigger Condition | Severity | Resulting Impact |
+| Component | Where It Runs | Availability | Notes |
 |---|---|---|---|
-| `R1_INVALID_QR_CODE` | `qrStatus` present and not `QR_VALID` / `NOT_AVAILABLE` / `SERVICE_UNAVAILABLE` | `CRITICAL` | Sets decision to `REJECTED` (`CRITICAL` risk) |
-| `R2_FACE_MISMATCH` | `FACE_MISMATCH`, `NO_FACE_DETECTED`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `MULTIPLE_FACES_DETECTED`, `FACE_INVALID`, `INVALID_FACE_FRAME` | `CRITICAL` | Sets decision to `REJECTED` (`CRITICAL` risk) |
-| `R3_UNENROLLED_FACE` | `faceStatus == NOT_ENROLLED` | `CRITICAL` | Sets decision to `REJECTED` (`CRITICAL` risk) |
-| `R4_LOCATION_OUT_OF_BOUNDS` | `OUT_OF_BOUNDS`, `LOCATION_OUT_OF_BOUNDS`, `LOCATION_OUTSIDE_RADIUS`, `LOCATION_INVALID`, `LOCATION_SPOOFED`, `LOCATION_STALE`, `LOCATION_UNCERTAIN`, `SESSION_LOCATION_UNAVAILABLE` | `CRITICAL` | Sets decision to `REJECTED` (`CRITICAL` risk) |
-| `R5_DEVICE_MISMATCH` | `DEVICE_MISMATCH` (or `NOT_ENROLLED` when face is enrolled) | `CRITICAL` | Sets decision to `REJECTED` (`CRITICAL` risk) |
-| `R6_NEW_DEVICE` | `deviceStatus == NEW_DEVICE` | `WARNING` | Marks `SUSPICIOUS` (`HIGH` risk) if no critical rule triggers |
-| `R7_INCOMPLETE_PIPELINE` | Required verification signal still `NOT_AVAILABLE` / blank | `INFO` | Holds status as `PENDING` |
-| `R8_SERVICE_UNAVAILABLE` | Any signal reported `SERVICE_UNAVAILABLE` | `INFO` | Prevents finalization (`PENDING`) |
+| **Public Frontend** | Cloudflare Pages Free | Always on (HTTPS) | `VITE_BACKEND_MODE=public`, `VITE_DEMO_MODE=false`. Displays an honest offline notice on `/login`; no mock login or simulated data. |
+| **Database** | TiDB Cloud Starter | Always on (TLS `VERIFY_IDENTITY`) | 8 original schemas + 8 isolated `demo_` schemas (sanitized `v_ro_*` views for read-only access). |
+| **Full Application Backend (11 Services)** | Local host (`127.0.0.1` only) | On demand | Complete Spring Boot microservices + Python ML service via `demo-start.ps1` / `start-local.ps1`. |
+| **Lightweight Demo Backend (`backend/demo-service`)** | Standalone Spring Boot + Spring JDBC | **Railway deployment pending** | Read-only synthetic exploration with JWT auth, zero Eureka/ML dependency, restricted physical verification (`503 DEMO_FEATURE_UNAVAILABLE`). |
+| **Demo HTTPS Ingress** | Cloudflare Quick Tunnel | On demand | Ephemeral `trycloudflare.com` URL gated by `scripts/demo-proxy.mjs` (passcode cookie). |
+| **Biometric Endpoints** | `face-service` + `ml-service` | Private / blocked default | `/api/student/face/**` and `/api/ml/**` return `HTTP 403` through the demo proxy by default. |
 
-- **Final Decision Mapping (`AttendanceService.java`):**
-  - `SAFE` → Attendance saved as `PRESENT`
-  - `SUSPICIOUS` → Attendance saved as `SUSPICIOUS` (surfaced in UI as pending review)
-  - `REJECTED` → Attendance saved as `REJECTED`
-  - Incomplete / unavailable signals → `PENDING`
-
-### Machine Learning Anomaly Model (`backend/ml-service`)
-- **Model:** `sklearn.ensemble.IsolationForest` (`n_estimators=100`, `contamination=0.10`, `random_state=42`) stored in `backend/ml-service/models/isolation_forest_model.joblib` (trained via `train_model.py` on 5,000 synthetic normal/anomalous attendance records).
-- **10 Evaluated Features:** `qr_valid`, `face_valid`, `device_valid`, `location_valid`, `device_known`, `device_change_indicator`, `attendance_hour`, `attendance_day_of_week`, `fraud_rule_count`, and `deterministic_risk_level_encoded`.
-- **Outputs:** Continuous `anomaly_score` (`decision_function`) and discrete `anomaly_label` (`NORMAL` / `ANOMALOUS`), stored idempotently in `attendance_ml_db.ml_attendance_features`.
+See [DEPLOYMENT_HYBRID.md](DEPLOYMENT_HYBRID.md) and [docs/INTERVIEW_DEMO.md](docs/INTERVIEW_DEMO.md) for the live demonstration workflow.
 
 ---
 
-## 9. Technology Stack
+## Problem Statement
 
-| Layer | Technologies & Versions (Observed in Repository) |
+Conventional classroom and basic digital attendance tools are vulnerable to proxy check-ins, shared static QR/links, off-campus GPS spoofing, browser-side status tampering, and uncontrolled device sharing. Binary `Present` / `Absent` logs also leave faculty with no diagnostic evidence to review suspicious attempts.
+
+## Proposed Solution
+
+This platform splits verification across isolated, JWT-secured microservices that independently report signed verification signals (`X-Service-Auth`) to the Attendance Service:
+
+1. **Dynamic QR & Manual Code Validation** (SHA-256 hashed, expiring session tokens)
+2. **Biometric Face Verification** (InsightFace `buffalo_sc` / ArcFace 512-D embeddings, cosine similarity `>= 0.82`)
+3. **GPS Geofencing** (Haversine distance, accuracy `<= 200 m`, anti-replay freshness window)
+4. **Device Binding** (per-student salted SHA-256 device fingerprints, faculty-approved resets)
+5. **Fraud Engine & ML Scoring** (deterministic rules `R1`–`R9` + `IsolationForest` anomaly prediction)
+
+---
+
+## Key Features & Role Capabilities
+
+| Role | Capabilities |
 |---|---|
-| **Frontend** | React `19.0.1`, Vite `6.2.3`, JavaScript (JSX), React Router DOM `7.18.2`, Tailwind CSS `4.1.14` (`@tailwindcss/vite`), Lucide React `0.546.0`, Motion `12.23.24`, `qrcode.react` `4.2.0` |
-| **API Gateway & Discovery** | Spring Cloud `2023.0.3`, Spring Cloud Gateway, Netflix Eureka Server & Client, Spring Cloud LoadBalancer |
-| **Backend Microservices** | Java `17`, Spring Boot `3.3.5`, Spring Web, Spring Data JPA / Hibernate (`ddl-auto=update`), Spring Security, JJWT `0.12.6`, RestTemplate, JDBC (`JdbcTemplate`) |
-| **ML & Biometrics Service** | Python `3.10+` (`3.12` in local `.venv`), FastAPI `>=0.110.0`, Uvicorn `>=0.28.0`, Pydantic `>=2.6.0`, InsightFace (`buffalo_sc` / SCRFD + ArcFace `w600k_mbf.onnx`), ONNX Runtime, OpenCV (`cv2`), scikit-learn `>=1.4.0` (`IsolationForest`), NumPy `>=1.26.0`, Pandas `>=2.2.0`, `joblib`, `py_eureka_client`, PyJWT `>=2.8.0` |
-| **Databases** | MySQL `8.0+` (`mysql-connector-j`, `mysql-connector-python`), H2 (unit test profile only) |
-| **Testing & Tooling** | Maven Surefire `3.1.2`, JUnit 5, Spring MockMvc, `pytest >=8.0.0`, `requests`, GitHub Actions (`actions/deploy-pages`) |
+| **Student** | First-login password change, 4-step enrollment setup, live eligible session discovery, ordered QR/face/GPS/device check-in, attendance history & details calendar, read-only profile consistency |
+| **Faculty** | Subject & student cohort management, device reset approvals, GPS-anchored live session creation, dynamic QR & 6-digit manual code display, live rosters, batched attendance reports, subject-scoped fraud alerts & analytics |
+| **Admin** | Faculty CRUD, student & subject directories, department management, persistent system settings, administrative activity log, cross-department fraud monitoring |
 
 ---
 
-## 10. System Architecture
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React `19.0.1`, Vite `6.2.3` (npm-standardized), Tailwind CSS `4.1.14`, React Router DOM `7.18.2`, Lucide React `0.546.0`, Motion `12.23.24`, `qrcode.react` `4.2.0`, `jsqr` `1.4.0`, `leaflet` `1.9.4` |
+| **Discovery & Gateway** | Spring Cloud `2023.0.3`, Netflix Eureka Server/Client, Spring Cloud Gateway (`discovery.locator.enabled: false`) |
+| **Backend Services** | Java `17` (built with JDK 21), Spring Boot `3.3.5`, Spring Data JPA / Hibernate, Spring Security, JJWT `0.12.6`, BCrypt |
+| **ML & Biometrics** | Python `3.11+`, FastAPI `>=0.110.0`, Uvicorn, Pydantic, InsightFace `>=0.7.3` (`buffalo_sc`), ONNX Runtime, OpenCV headless, scikit-learn `>=1.4.0` (`IsolationForest`), NumPy, Pandas, PyJWT, `py_eureka_client` |
+| **Database** | TiDB Cloud Starter (MySQL 8.0-compatible, TLS `VERIFY_IDENTITY`) or local MySQL `8.0+`; H2 for Java unit tests |
+| **Deployment & Tooling** | Cloudflare Pages Free, Cloudflare Quick Tunnel (`cloudflared`), PowerShell automation, zero-dependency Node.js reverse proxy |
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TB
-    Browser["React 19 + Vite Frontend<br/>(Port 3000 · Geolocation, Camera, Device Signals)"]
-    Gateway["API Gateway<br/>(Spring Cloud Gateway · Port 8081)"]
-    Eureka["Eureka Discovery Server<br/>(Port 8761)"]
+    Public["Public Reviewer Browser"]
+    Demo["Live Demo Browser (Desktop / Mobile)"]
+    CFP["Cloudflare Pages<br/>Static React 19 + Vite UI"]
+    CFT["Cloudflare Quick Tunnel<br/>Ephemeral HTTPS"]
 
-    Auth["Auth Service (8082)<br/>JWT + BCrypt + RBAC"]
-    Faculty["Faculty Service (8083)<br/>Faculty · Subjects · Admin Metrics"]
-    Student["Student Service (8084)<br/>Profiles · Biometric Templates"]
-    Attendance["Attendance Service (8085)<br/>Sessions · QR · Verification Attempts · Records"]
-    Face["Face Service (8086)<br/>Similarity & Enrollment Orchestration"]
-    Device["Device Service (8087)<br/>SHA-256 Hardware Binding"]
-    Location["Location Service (8088)<br/>Haversine & Anti-Replay Checks"]
-    Fraud["Fraud Service (8089)<br/>Deterministic Rule Engine R1–R8"]
-    ML["ML Service (8090 · FastAPI)<br/>ArcFace 512D + IsolationForest"]
+    subgraph Local["Local Backend (127.0.0.1 Loopback)"]
+        Proxy["demo-proxy.mjs :4173<br/>Passcode Gate · Biometrics Blocked"]
+        GW["API Gateway :8081"]
+        EU["Eureka Server :8761"]
 
-    Browser -->|REST + Bearer JWT| Gateway
-    Gateway --> Auth
-    Gateway --> Faculty
-    Gateway --> Student
-    Gateway --> Attendance
-    Gateway --> Face
-    Gateway --> Device
-    Gateway --> Location
-    Gateway --> Fraud
-    Gateway --> ML
+        Auth["auth-service :8082"]
+        Fac["faculty-service :8083"]
+        Stu["student-service :8084"]
+        Att["attendance-service :8085"]
+        Face["face-service :8086"]
+        Dev["device-service :8087"]
+        Loc["location-service :8088"]
+        Fraud["fraud-service :8089"]
+        ML["ml-service :8090<br/>FastAPI · ArcFace + IsolationForest"]
+    end
 
-    Faculty -->|Create/Deactivate User| Auth
-    Student -->|Create/Deactivate User| Auth
-    Face -->|Stored Template| Student
-    Face -->|512D Embedding| ML
-    Device -->|Register Enrollment| Student
-    Location -->|Fetch Session Coordinates| Attendance
+    DB[("TiDB Cloud Starter<br/>8 Isolated Schemas · TLS")]
 
-    Face -->|X-Service-Auth Signal| Attendance
-    Device -->|X-Service-Auth Signal| Attendance
-    Location -->|X-Service-Auth Signal| Attendance
-    Attendance -->|Evaluate Rules| Fraud
+    Public --> CFP
+    Demo --> CFT --> Proxy --> GW
+    GW --> Auth & Fac & Stu & Att & Face & Dev & Loc & Fraud & ML
 
-    Auth -.-> Eureka
-    Gateway -.-> Eureka
-    Faculty -.-> Eureka
-    Student -.-> Eureka
-    Attendance -.-> Eureka
-    Face -.-> Eureka
-    Device -.-> Eureka
-    Location -.-> Eureka
-    Fraud -.-> Eureka
-    ML -.-> Eureka
+    Auth & GW & Fac & Stu & Att & Face & Dev & Loc & Fraud & ML -.-> EU
+    Auth & Fac & Stu & Att & Dev & Loc & Fraud & ML --> DB
 ```
 
----
-
-## 11. Microservices Architecture
-
-| Service | Code Path | Default Port | Eureka App Name | Gateway Route(s) | Primary Responsibility | MySQL Database |
-|---|---|---|---|---|---|---|
-| **Eureka Server** | `backend/eureka-server` | `8761` | `eureka-server` | — | Service registry & health discovery | — |
-| **API Gateway** | `backend/api-gateway` | `8081` | `api-gateway` | `/api/**` | Centralized HTTP routing & global CORS policy | — |
-| **Auth Service** | `backend/auth-service` | `8082` | `auth-service` | `/api/auth/**` | Login/logout, BCrypt hashing, JWT issuance, password-change enforcement | `attendance_auth_db` |
-| **Faculty Service** | `backend/faculty-service` | `8083` | `faculty-service` | `/api/admin/**`, `/api/departments/**`, `/api/faculty/profile`, `/api/faculty/subjects/**`, `/api/faculty/fraud-alerts/**`, `/api/faculty/analytics/**`, `/api/subjects/**` | Faculty CRUD, subject & roster assignments, departments, admin settings, fraud/analytics queries | `attendance_faculty_db` |
-| **Student Service** | `backend/student-service` | `8084` | `student-service` | `/api/faculty/students/**`, `/api/student/profile`, `/api/student/enrollment/**` | Student profiles, subject enrollments, stored face embeddings & device bindings | `attendance_student_db` |
-| **Attendance Service** | `backend/attendance-service` | `8085` | `attendance-service` | `/api/faculty/attendance/**`, `/api/student/attendance/**`, `/api/attendance/**`, `/api/verification/**` | Attendance sessions, QR/code generation & validation, internal signal aggregation, attendance persistence | `attendance_db` |
-| **Face Service** | `backend/face-service` | `8086` | `FACE-SERVICE` | `/api/student/face/**` | Base64/multipart decoding, ML embedding orchestration, cosine similarity (`>= 0.82`) | — (stateless + internal REST) |
-| **Device Service** | `backend/device-service` | `8087` | `DEVICE-SERVICE` | `/api/student/device/**` | Signal canonicalization, SHA-256 device hashing, conflict/reset guards, attempt auditing | `attendance_device_db` |
-| **Location Service** | `backend/location-service` | `8088` | `LOCATION-SERVICE` | `/api/student/location/**` | Range, accuracy, timestamp freshness, and Haversine geofence verification + attempt audit | `attendance_location_db` |
-| **Fraud Service** | `backend/fraud-service` | `8089` | `FRAUD-SERVICE` | `/api/fraud/**` | Rule engine (`R1`–`R8`), risk classification, persisted fraud assessments & triggered rules | `attendance_fraud_db` |
-| **ML Service** | `backend/ml-service` | `8090` | `ML-SERVICE` | `/api/ml/**` | InsightFace `buffalo_sc` embedding extraction + `IsolationForest` anomaly prediction | `attendance_ml_db` (+ reads domain tables) |
-| **Frontend Web App** | `frontend` | `3000` | — | — | React 19 SPA serving Admin, Faculty, Student portals & public landing page | — |
+Full component and dependency matrix: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## 12. Project Folder Structure
+## Microservices (11 Backend Services)
 
-```text
-Smart-Attendance-Fraud-Detection/
-├── .github/
-│   └── workflows/
-│       └── deploy.yml                    # GitHub Pages frontend build/deploy workflow
-├── backend/
-│   ├── eureka-server/                    # Service discovery server (8761)
-│   ├── api-gateway/                      # Spring Cloud Gateway router (8081)
-│   ├── auth-service/                     # JWT auth, BCrypt, user management (8082)
-│   ├── faculty-service/                  # Admin/Faculty governance & subjects (8083)
-│   ├── student-service/                  # Student profiles & biometric storage (8084)
-│   ├── attendance-service/               # Sessions, QR verification & attendance (8085)
-│   ├── face-service/                     # Face verification & matching engine (8086)
-│   ├── device-service/                   # Hardware signal hashing & verification (8087)
-│   ├── location-service/                 # Haversine GPS geofence validation (8088)
-│   ├── fraud-service/                    # Rule engine R1-R8 & assessments (8089)
-│   └── ml-service/                       # FastAPI service: InsightFace + IsolationForest (8090)
-│       ├── app/
-│       │   ├── main.py                   # FastAPI entrypoint & Eureka lifecycle
-│       │   ├── config.py                 # Env-backed MySQL, JWT, Eureka settings
-│       │   ├── database.py               # MySQL connector helpers
-│       │   ├── security.py               # JWT validation, mustChangePassword & student guards
-│       │   ├── routes/                   # health.py, face.py, features.py, predict.py
-│       │   └── services/                 # face_service.py, feature_service.py, anomaly_service.py
-│       ├── models/
-│       │   └── isolation_forest_model.joblib
-│       ├── tests/                        # ML pytest suite
-│       ├── requirements.txt
-│       └── train_model.py                # Reproducible IsolationForest training script
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── common/                   # Badges, QR code, Countdown timer, Modals, Steppers
-│   │   │   ├── forms/                    # Form & password inputs
-│   │   │   ├── layout/                   # DashboardLayout, Header, two-mode Sidebar
-│   │   │   ├── student/                  # CameraFrame, LiveSessionCard, Enrollment/Verification UI
-│   │   │   └── tables/                   # DataTable, SearchBar, Filter
-│   │   ├── context/                      # AuthContext, ToastContext, VerificationContext
-│   │   ├── pages/
-│   │   │   ├── LandingPage.jsx           # Public landing page
-│   │   │   ├── auth/LoginPage.jsx        # Clean server-backed login view
-│   │   │   ├── admin/                    # Admin dashboard, faculty/student/subject/dept/fraud views
-│   │   │   ├── faculty/                  # Sessions, QR generation, rosters, reports, alerts
-│   │   │   └── student/                  # Onboarding wizard, live attendance steps, history
-│   │   ├── routes/                       # ProtectedRoute, RoleRoute
-│   │   ├── services/                     # apiClient & service wrappers
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── .env.example
-│   ├── package.json
-│   └── vite.config.js
-├── tests/                                # Python cross-service regression & hardening suite (21 files)
-├── .gitignore
-├── LICENSE
-└── README.md
-```
+| # | Service | Path | Port | Primary Responsibility | Database Schema |
+|---|---|---|---|---|---|
+| 1 | `eureka-server` | `backend/eureka-server` | `8761` | Service registry & discovery | — |
+| 2 | `api-gateway` | `backend/api-gateway` | `8081` | Explicit route gateway & CORS policy | — |
+| 3 | `auth-service` | `backend/auth-service` | `8082` | Login/logout, BCrypt, JWT issuance, first-login password enforcement | `attendance_auth_db` |
+| 4 | `faculty-service` | `backend/faculty-service` | `8083` | Faculty/Admin governance, subjects, departments, settings, audit logs, fraud/analytics queries | `attendance_faculty_db` |
+| 5 | `student-service` | `backend/student-service` | `8084` | Student profiles, eligibility lookup, stored biometric/device enrollments | `attendance_student_db` |
+| 6 | `attendance-service` | `backend/attendance-service` | `8085` | Live sessions, QR/code checks, signal aggregation, auto-absent expiration, records | `attendance_db` |
+| 7 | `face-service` | `backend/face-service` | `8086` | Image decoding, ML embedding orchestration, cosine similarity (`>= 0.82`) | — *(stateless)* |
+| 8 | `device-service` | `backend/device-service` | `8087` | Salted SHA-256 device hashing, conflict checks, reset enforcement | `attendance_device_db` |
+| 9 | `location-service` | `backend/location-service` | `8088` | Bounds, accuracy (`<= 200 m`), freshness, Haversine geofencing | `attendance_location_db` |
+| 10 | `fraud-service` | `backend/fraud-service` | `8089` | Deterministic rules `R1`–`R9`, ML score persistence & alerts | `attendance_fraud_db` |
+| 11 | `ml-service` | `backend/ml-service` | `8090` | InsightFace `buffalo_sc` embeddings + `IsolationForest` anomaly scoring | `attendance_ml_db` |
 
 ---
 
-## 13. Database Architecture
-
-Each microservice persists to a dedicated MySQL 8.0+ database schema (`hibernate.ddl-auto=update` on Java services, with `createDatabaseIfNotExist=true` on Spring Boot JDBC URLs):
-
-| Database Schema | Owning Service | Core Tables / JPA Entities |
-|---|---|---|
-| `attendance_auth_db` | `auth-service` | `users` (`UserEntity`: email, username, hashed password, `Role`, `AccountStatus`, `mustChangePassword`) |
-| `attendance_faculty_db` | `faculty-service` | `faculty` (`FacultyEntity`), `subjects` (`SubjectEntity`), `student_subject_assignments` (`StudentSubjectAssignmentEntity`), `departments` |
-| `attendance_student_db` | `student-service` | `students` (`StudentEntity`), `face_enrollments` (`FaceEnrollmentEntity`: 512-D `templateReference`), `device_enrollments` (`DeviceEnrollmentEntity`) |
-| `attendance_db` | `attendance-service` | `attendance_sessions` (`AttendanceSessionEntity`: canonical `session_id`, `qr_token_hash`, coordinates, radius, expiry), `attendance_verification_attempts` (`AttendanceVerificationAttemptEntity`: per-signal status snapshot), `attendance_records` (`AttendanceRecordEntity`: unique student+session attendance state & decision) |
-| `attendance_device_db` | `device-service` | `device_enrollments` (`DeviceEnrollmentEntity`: hashed fingerprint & reset state), `device_verification_attempts` (`DeviceVerificationAttemptEntity`: submitted/expected hash & audit status) |
-| `attendance_location_db` | `location-service` | `location_verification_attempts` (`LocationVerificationAttemptEntity`: lat, lon, accuracy, distance, GPS timestamp, status) |
-| `attendance_fraud_db` | `fraud-service` | `fraud_assessments` (`FraudAssessmentEntity`: attempt/session signals, `risk_level`, `decision`), `triggered_rules` (`TriggeredRuleEntity`: rule codes, descriptions, severity) |
-| `attendance_ml_db` | `ml-service` | `ml_attendance_features` (`feature_id`, `attempt_id`, 10-feature vector, `anomaly_score`, `anomaly_label`, `feature_version`) |
-
----
-
-## 14. Authentication and Authorization
-
-- **Stateless JWT Security (`JJWT 0.12.6` & `PyJWT`):**
-  - Users authenticate via `POST /api/auth/login` using username or email plus BCrypt-verified password.
-  - `JwtTokenProvider` issues HMAC-SHA signed JWTs containing subject email/username, numeric `userId`, authoritative server `role`, and `mustChangePassword`.
-  - Every downstream Spring Boot microservice (`auth`, `faculty`, `student`, `attendance`, `face`, `device`, `location`, `fraud`) and `ml-service` independently validates the Bearer JWT signature and populates security context authorities.
-- **Role-Based Access Control (RBAC):**
-  - Roles are strictly derived from the authenticated backend record (`ADMIN`, `FACULTY`, `STUDENT`), never from client-supplied role parameters.
-  - Backend endpoints enforce `@PreAuthorize` / `SecurityFilterChain` route rules, and frontend `ProtectedRoute` + `RoleRoute` redirect users only to their authorized dashboard.
-  - Student endpoints verify ownership (`authenticatedUserId` vs target `studentUserId` or enrolled student match).
-- **Mandatory First-Login Password Change:**
-  - When `mustChangePassword` is `true`, `JwtAuthenticationFilter` (Java) and `get_current_user` (FastAPI) block protected APIs with HTTP `403` until `PUT /api/auth/password` completes and returns a refreshed token.
-- **Internal Service Authentication:**
-  - Verification microservices report verified check results to `attendance-service` (`POST /api/attendance/internal/verification-signals`) using both the student's Bearer JWT and a constant-time verified `X-Service-Auth` internal secret header.
-
----
-
-## 15. Attendance Workflow
+## Attendance Verification Workflow
 
 ```mermaid
 sequenceDiagram
     actor Faculty
     actor Student
-    participant UI as React UI (3000)
-    participant GW as API Gateway (8081)
-    participant Att as Attendance Service (8085)
-    participant Face as Face Service (8086)
-    participant Loc as Location Service (8088)
-    participant Dev as Device Service (8087)
-    participant Fraud as Fraud Service (8089)
-    participant ML as ML Service (8090)
+    participant UI as React UI
+    participant GW as API Gateway
+    participant Att as Attendance
+    participant Face as Face Service
+    participant Loc as Location Service
+    participant Dev as Device Service
+    participant Fraud as Fraud Service
+    participant ML as ML Service
 
-    Faculty->>UI: Create Live Session (Subject, Duration, GPS, Radius)
-    UI->>GW: POST /api/faculty/attendance/sessions
-    GW->>Att: Store Session & SHA-256 QR Hash
-    Att-->>UI: Canonical sessionId + QR Token + Code
-
-    Student->>UI: Scan QR / Enter Attendance Code
-    UI->>GW: POST /api/student/attendance/verify-qr
-    GW->>Att: Validate Session LIVE & Expiry
-    Att-->>UI: attemptId + qrStatus=QR_VALID
-
-    Student->>UI: Capture Live Webcam Frame
-    UI->>GW: POST /api/student/face/verify
-    GW->>Face: Decode Image & Request Embedding
-    Face->>ML: POST /api/ml/face/embedding (ArcFace 512D)
-    Face->>Att: X-Service-Auth Signal (FACE_MATCH / MISMATCH)
-
-    Student->>UI: Submit High-Accuracy GPS Coordinates
-    UI->>GW: POST /api/student/location/verify
-    GW->>Loc: Check Bounds, Accuracy<=200m, Freshness, Haversine Distance
-    Loc->>Att: X-Service-Auth Signal (LOCATION_VALID / OUTSIDE_RADIUS)
-
-    Student->>UI: Submit Device Browser/Hardware Signals
-    UI->>GW: POST /api/student/device/verify
-    GW->>Dev: Compare Salted SHA-256 Device Hash
-    Dev->>Att: X-Service-Auth Signal (DEVICE_RECOGNIZED / MISMATCH)
-
-    UI->>GW: PUT /api/student/attendance/location-status
-    GW->>Att: Consolidate Server Signals
-    Att->>Fraud: POST /api/fraud/evaluate (R1-R8)
-    Fraud-->>Att: SAFE / SUSPICIOUS / REJECTED / PENDING
-    Att->>Att: Persist Unique attendance_records Row
-    UI->>GW: POST /api/ml/features/generate
-    GW->>ML: Extract 10 Features & Run IsolationForest
+    Faculty->>GW: Create live session (GPS, radius, duration)
+    GW->>Att: Persist session + SHA-256 QR hash
+    Student->>GW: Verify QR / 6-digit manual code
+    GW->>Att: Validate LIVE + expiry -> create attemptId
+    Student->>GW: Submit live camera frame
+    GW->>Face: Request 512-D embedding from ML
+    Face->>ML: POST /api/ml/face/embedding
+    Face->>Att: X-Service-Auth signal (FACE_MATCH / MISMATCH)
+    Student->>GW: Submit GPS coordinates + accuracy + timestamp
+    GW->>Loc: Haversine + freshness + uncertainty check
+    Loc->>Att: X-Service-Auth signal (LOCATION_VALID / OUT / UNCERTAIN)
+    Student->>GW: Submit browser/hardware signals
+    GW->>Dev: Compare salted SHA-256 fingerprint
+    Dev->>Att: X-Service-Auth signal (DEVICE_RECOGNIZED / MISMATCH)
+    Att->>Fraud: POST /api/fraud/evaluate (X-Service-Auth)
+    Fraud->>ML: POST /api/ml/predict (10-feature vector)
+    Fraud-->>Att: Decision + risk level + triggered rules + ML score
+    Att-->>UI: Persist final record (PRESENT / SUSPICIOUS / REJECTED / PENDING)
 ```
 
 ---
 
-## 16. Fraud Detection Workflow
+## Verification & Fraud Detection Details
 
-1. **Signal Aggregation:** As the student completes QR, Face, Location, and Device steps, each backend service pushes its verified status directly into `attendance_verification_attempts` via `InternalVerificationController` (`X-Service-Auth`), eliminating frontend signal forgery.
-2. **Rule Evaluation:** `AttendanceService.evaluateAndUpdateRecord(...)` sends the stored server signals to `FRAUD-SERVICE` (`POST /api/fraud/evaluate`), which runs `FraudRuleEngine` (`R1`–`R8`).
-3. **Persistence & Alerting:** `FraudAssessmentService` saves the decision (`SAFE`, `SUSPICIOUS`, `REJECTED`, `PENDING`), risk level (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), and associated `TriggeredRuleEntity` rows into `attendance_fraud_db`.
-4. **Anomaly Scoring:** `ML-SERVICE` (`POST /api/ml/features/generate` or `POST /api/ml/predict`) aggregates verification statuses, timestamps, and deterministic rule counts into `attendance_ml_db.ml_attendance_features` and computes an `IsolationForest` `anomaly_score` (`NORMAL` / `ANOMALOUS`).
-5. **Faculty & Admin Review:** `FacultyDashboardController` and `AdminDashboardController` query `fraud_assessments` and `triggered_rules` to surface suspicious or rejected attempts for review and device reset management.
-
----
-
-## 17. API Overview
-
-All client requests target the API Gateway (`http://localhost:8081` by default):
-
-| Domain | Method & Path | Role Access | Description |
-|---|---|---|---|
-| **Authentication** | `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` | Public / Authenticated | Login, current verified profile, logout |
-| **Password & Users** | `PUT /api/auth/password`, `POST /api/auth/admin/users`, `DELETE /api/auth/admin/users/by-email` | Authenticated / Internal | Change password & internal user provisioning |
-| **Admin Governance** | `GET /api/admin/metrics`, `GET /api/admin/activities`, `GET /api/admin/fraud/{id}` | `ADMIN` | Platform metrics, logs, and fraud alert inspection |
-| **Faculty & Depts** | `GET/POST/PUT/DELETE /api/admin/faculty`, `GET/POST/DELETE /api/admin/departments`, `GET /api/departments` | `ADMIN` / Public GET | Faculty CRUD and department management |
-| **Faculty Ops** | `GET/POST/PUT/DELETE /api/faculty/subjects/**`, `GET/POST/PUT/DELETE /api/faculty/students/**`, `POST /api/faculty/students/{id}/device/reset` | `FACULTY` | Subject/enrollment CRUD, student CRUD, device reset approval |
-| **Faculty Attendance** | `POST/GET /api/faculty/attendance/sessions`, `POST /api/faculty/attendance/sessions/{id}/start\|close`, `GET .../attendance`, `GET /api/faculty/attendance/reports` | `FACULTY` | Live attendance session lifecycle, rosters, and reports |
-| **Faculty Fraud & Analytics** | `GET /api/faculty/fraud-alerts`, `GET /api/faculty/fraud-alerts/{id}`, `GET /api/faculty/analytics` | `FACULTY` | Subject-scoped fraud alerts and participation analytics |
-| **Student Onboarding** | `GET /api/student/profile`, `POST /api/student/enrollment/start`, `GET /api/student/enrollment/status`, `POST /api/student/enrollment/face`, `POST /api/student/enrollment/device` | `STUDENT` | Profile lookup, onboarding workflow, stored biometrics |
-| **Attendance Verification** | `GET /api/student/attendance/live-sessions`, `POST .../verify-qr`, `POST .../verify-code`, `POST /api/student/face/verify`, `POST /api/student/location/verify`, `POST /api/student/device/verify`, `PUT /api/student/attendance/location-status`, `GET /api/student/attendance/history` | `STUDENT` | End-to-end multi-factor attendance check-in & student history |
-| **Fraud & ML** | `POST /api/fraud/evaluate`, `GET /api/fraud/assessments/attempt/{attemptId}`, `GET /api/ml/health`, `POST /api/ml/face/embedding`, `POST /api/ml/face/verify`, `POST /api/ml/features/generate`, `POST /api/ml/predict` | Authenticated / Role-checked | Rule assessment, ArcFace inference, IsolationForest prediction |
+- **Dynamic QR & Manual Code:** `QR_<UUID>` tokens stored as SHA-256 digests (`qr_token_hash`) with issued/expiry timestamps; plaintext tokens are never exposed to student live-session endpoints. Expired sessions close automatically and mark eligible non-participating students `ABSENT` without overwriting existing decisions.
+- **Face Recognition & Enrollment:** InsightFace `buffalo_sc` (SCRFD detector + ArcFace `w600k_mbf.onnx`) produces L2-normalized 512-D embeddings. Rejects zero or multiple faces, checks cosine similarity (`>= 0.82`), and surfaces explicit `SERVICE_UNAVAILABLE` if `ml-service` is unreachable. Pretrained weights are excluded from Git (non-commercial research license).
+- **GPS Geofencing:** Uses authoritative faculty coordinates and radius fetched directly from `attendance-service`. Enforces valid coordinate bounds, non-null accuracy `<= 200 m`, timestamp freshness (`-60 s` to `+300 s`), and retryable `LOCATION_UNCERTAIN` handling near radius boundaries.
+- **Device Binding:** Computes a per-student salted SHA-256 hash from browser/hardware metadata, blocks cross-account reuse (`409 Conflict`), and requires faculty-approved reset before replacing a bound device.
+- **Deterministic Fraud Rules (`R1`–`R9`):**
+  - `R1_INVALID_QR_CODE` (`CRITICAL`), `R2_FACE_MISMATCH` (`CRITICAL`), `R3_UNENROLLED_FACE` (`CRITICAL`), `R4_LOCATION_OUT_OF_BOUNDS` (`CRITICAL`), `R5_DEVICE_MISMATCH` (`CRITICAL`) → **`REJECTED`**
+  - `R6_NEW_DEVICE` (`WARNING`) → **`SUSPICIOUS`** (`HIGH` risk) if no critical rule triggers
+  - `R4_LOCATION_UNCERTAIN_RETRYABLE`, `R7_INCOMPLETE_PIPELINE`, `R8_SERVICE_UNAVAILABLE` (`INFO`) → **`PENDING`**
+  - `R9_ML_ANOMALY_DETECTED` (`WARNING`) → escalates `SAFE` to `SUSPICIOUS` (`HIGH`) when `IsolationForest` flags `ANOMALOUS` (cannot override `CRITICAL` rejections)
+- **ML Anomaly Model:** `sklearn.ensemble.IsolationForest` trained via `backend/ml-service/train_model.py` on 10 features (`qr_valid`, `face_valid`, `device_valid`, `location_valid`, `device_known`, `device_change_indicator`, `attendance_hour`, `attendance_day_of_week`, `fraud_rule_count`, `deterministic_risk_level_encoded`). ML scores persist in `attendance_fraud_db.fraud_assessments` (`ml_anomaly_score`, `ml_anomaly_label`) and remain `NULL` if ML is unavailable.
 
 ---
 
-## 18. Installation and Setup Instructions
+## Security Highlights
 
-### Prerequisites
-- **Java Development Kit:** JDK 17+
-- **Build Tool:** Apache Maven (`mvn` / included Maven wrapper configuration)
-- **Node.js & npm:** Node.js 18+ (verified on Node 22)
-- **Python:** Python 3.10+ (3.12 tested)
-- **Database:** MySQL Server 8.0+ running on `localhost:3306`
+- Fail-closed `JWT_SECRET` (≥32 bytes) and `INTERNAL_SERVICE_SECRET` (`X-Service-Auth`) across services.
+- Mandatory first-login password change (`mustChangePassword` claim enforced in Java & FastAPI).
+- Strict `@college.edu` authentication validation with no demo bypasses.
+- Explicit API Gateway routes (`discovery.locator.enabled: false`) and loopback-only local binding (`127.0.0.1`).
+- Protected reverse proxy (`scripts/demo-proxy.mjs`) with HTTP-only passcode cookie, `Host` allowlist, same-origin `Origin` handling, and `403` blocks on internal/actuator/eureka/ML/biometric routes.
 
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection.git
-cd Smart-Attendance-Fraud-Detection
-```
-
-### 2. Provision MySQL Schemas
-
-Create the databases (Hibernate automatically creates/updates the JPA tables on service startup; `attendance_ml_db` is used by the ML feature store):
-
-```sql
-CREATE DATABASE IF NOT EXISTS attendance_auth_db;
-CREATE DATABASE IF NOT EXISTS attendance_faculty_db;
-CREATE DATABASE IF NOT EXISTS attendance_student_db;
-CREATE DATABASE IF NOT EXISTS attendance_db;
-CREATE DATABASE IF NOT EXISTS attendance_device_db;
-CREATE DATABASE IF NOT EXISTS attendance_location_db;
-CREATE DATABASE IF NOT EXISTS attendance_fraud_db;
-CREATE DATABASE IF NOT EXISTS attendance_ml_db;
-```
-
-*Ensure the `ml_attendance_features` table exists in `attendance_ml_db` or initialize your ML schema before triggering `POST /api/ml/features/generate`.*
-
-### 3. Set Up the Python ML Environment
-
-```bash
-cd backend/ml-service
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-pip install insightface onnxruntime opencv-python
-```
-
-### 4. Install Frontend Dependencies
-
-```bash
-cd frontend
-npm install
-```
+Full security breakdown: [docs/SECURITY.md](docs/SECURITY.md).
 
 ---
 
-## 19. Environment Configuration
+## Database Architecture
 
-Reference configuration files are provided at [`backend/student-service/.env.example`](backend/student-service/.env.example) and [`frontend/.env.example`](frontend/.env.example). **Never commit real credentials or secrets.**
+8 dedicated MySQL/TiDB schemas (`ddl-auto=none` and TLS `VERIFY_IDENTITY` under the `tidb` profile; prefixed via `DB_SCHEMA_PREFIX` / `MYSQL_DB_PREFIX` for isolated demos):
 
-### Backend Environment Variables
-
-| Variable | Description | Example / Placeholder |
+| Schema | Owning Service | Tables |
 |---|---|---|
-| `DB_HOST` / `DB_PORT` | MySQL host & port | `localhost` / `3306` |
-| `DB_NAME` | Service-specific database name | `attendance_student_db` |
-| `DB_USERNAME` / `DB_PASSWORD` | MySQL credentials (`MYSQL_USER` / `MYSQL_PASSWORD` in `ml-service`) | `root` / `<your_mysql_password>` |
-| `JWT_SECRET` | Shared HMAC secret (minimum 32 bytes across all Java services and `ml-service`) | `<your_jwt_secret_32bytes_minimum>` |
-| `JWT_EXPIRATION_MS` | Token lifetime in milliseconds (`auth-service`) | `86400000` |
-| `INTERNAL_SERVICE_SECRET` | Shared secret for `X-Service-Auth` internal signal calls | `<your_internal_service_secret>` |
-| `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` | Optional initial Admin seed on empty `attendance_auth_db` (`auth-service`) | `<admin_email>` / `<initial_password>` |
-| `AUTH_SERVICE_URL` / `GATEWAY_SERVICE_URL` / `GATEWAY_URL` | Upstream gateway/service base URLs when gateway port differs from `8081` | `http://localhost:8081` |
-| `MYSQL_HOST` / `MYSQL_PORT` / `EUREKA_SERVER` | ML service MySQL and Eureka endpoints | `localhost` / `3306` / `http://localhost:8761/eureka/` |
-
-### Frontend Environment Variables (`frontend/.env`)
-
-```dotenv
-VITE_API_BASE_URL=http://localhost:8081
-```
-
-*(If running the API Gateway on a custom port such as `18081`, update `VITE_API_BASE_URL` and upstream `*_URL` env vars consistently.)*
+| `attendance_auth_db` | `auth-service` | `users` |
+| `attendance_faculty_db` | `faculty-service` | `departments`, `faculty`, `subjects`, `student_subject_assignments`, `admin_activities`, `system_settings` |
+| `attendance_student_db` | `student-service` | `students`, `face_enrollments`, `device_enrollments` |
+| `attendance_db` | `attendance-service` | `attendance_sessions`, `attendance_verification_attempts`, `attendance_records` |
+| `attendance_device_db` | `device-service` | `device_enrollments`, `device_verification_attempts` |
+| `attendance_location_db` | `location-service` | `location_verification_attempts` |
+| `attendance_fraud_db` | `fraud-service` | `fraud_assessments`, `triggered_rules` |
+| `attendance_ml_db` | `ml-service` | `ml_attendance_features` |
 
 ---
 
-## 20. Running the Application
+## Screenshots
 
-Start all services in dependency order (each backend service from its own directory):
+All screenshots are fresh captures from the isolated read-only `cloud_demo` environment using synthetic accounts only—no personal emails, credentials, biometric frames, or GPS coordinates.
 
-| Startup Order | Component | Directory | Command | Port |
-|---|---|---|---|---|
-| 1 | Eureka Server | `backend/eureka-server` | `mvn spring-boot:run` *(Windows: `mvn.cmd spring-boot:run`)* | `8761` |
-| 2 | API Gateway | `backend/api-gateway` | `mvn spring-boot:run` | `8081` |
-| 3 | Auth Service | `backend/auth-service` | `mvn spring-boot:run` | `8082` |
-| 4 | Faculty Service | `backend/faculty-service` | `mvn spring-boot:run` | `8083` |
-| 5 | Student Service | `backend/student-service` | `mvn spring-boot:run` | `8084` |
-| 6 | Attendance Service | `backend/attendance-service` | `mvn spring-boot:run` | `8085` |
-| 7 | Face Service | `backend/face-service` | `mvn spring-boot:run` | `8086` |
-| 8 | Device Service | `backend/device-service` | `mvn spring-boot:run` | `8087` |
-| 9 | Location Service | `backend/location-service` | `mvn spring-boot:run` | `8088` |
-| 10 | Fraud Service | `backend/fraud-service` | `mvn spring-boot:run` | `8089` |
-| 11 | ML Service | `backend/ml-service` | `.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8090` | `8090` |
-| 12 | React Frontend | `frontend` | `npm run dev` | `3000` |
+| Public Landing Page | Sign-In Page |
+| :---: | :---: |
+| ![Landing Page](docs/screenshots/landing.png) | ![Login Page](docs/screenshots/login.png) |
 
-Once running, access:
-- **Web Application:** `http://localhost:3000`
-- **Eureka Dashboard:** `http://localhost:8761`
-- **ML Health Check:** `http://localhost:8090/api/ml/health`
+| Student Dashboard (`DEMO-STU-001`, Sem 1) | Faculty Workspace |
+| :---: | :---: |
+| ![Student Dashboard](docs/screenshots/student-dashboard.png) | ![Faculty Dashboard](docs/screenshots/faculty-dashboard.png) |
+
+| Admin Control Center | Faculty Attendance Reports (`Dept: DEMO · Sem 1 · Sec A`) |
+| :---: | :---: |
+| ![Admin Dashboard](docs/screenshots/admin-dashboard.png) | ![Attendance History](docs/screenshots/attendance-history.png) |
+
+| Admin Fraud & Anomaly Monitoring | Mobile Student Dashboard (`390×844`) |
+| :---: | :---: |
+| ![Fraud Monitoring](docs/screenshots/fraud-monitoring.png) | ![Mobile Student Dashboard](docs/screenshots/mobile-dashboard.png) |
 
 ---
 
-## 21. Testing
+## Repository Structure
 
-### Frontend Production Build
-Verified cleanly on the current React 19 + Vite codebase (`npm.cmd run build` inside `frontend/`):
-
-```bash
-cd frontend
-npm run build
-```
-
-### Backend Spring Boot Unit Tests
-Each Spring Boot module includes a test suite configured with an H2 test profile (`src/test/java/.../*Tests.java`):
-
-```bash
-cd backend/<service-directory>
-mvn test
-```
-
-*(Note: Individual `mvn test` execution uses each service's `application-test.properties` / H2 configuration. Run tests per microservice directory.)*
-
-### Python ML Unit Tests
-
-```bash
-cd backend/ml-service
-pytest tests/
-```
-
-### Cross-Service Regression & Hardening Suite
-The repository also contains 21 end-to-end Python regression test modules in `tests/` (covering geolocation hardening, session lifecycle, RBAC authorization, biometric persistence, and zero auto-creation behavior) intended to run against live local services:
-
-```bash
-pytest tests/
+```text
+Smart-Attendance-Fraud-Detection/
+├── backend/
+│   ├── demo-service/            # Lightweight read-only Spring JDBC demo backend (Railway pending)
+│   └── ...                      # 10 Spring Boot microservices + Python FastAPI ml-service
+├── frontend/                    # React 19 + Vite + Tailwind v4 SPA (npm-standardized)
+│   ├── public/                  # _redirects, _headers, favicon assets
+│   ├── src/                     # Role-scoped pages, layouts, context, API client
+│   ├── .env.example             # Local dev env template (placeholders)
+│   └── .env.production.example  # Cloudflare Pages env template (placeholders)
+├── scripts/
+│   ├── demo-provision.py        # Safe isolated demo_ schema checker & synthetic seeder
+│   ├── demo-proxy.mjs           # Zero-dep passcode-gated same-origin reverse proxy
+│   ├── demo-schema-ddl.sql      # Structure-only 8-schema / 19-table DDL template
+│   └── demo-set-env.ps1         # Hidden-input PowerShell credential loader
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── SETUP.md
+│   ├── API_OVERVIEW.md
+│   ├── SECURITY.md
+│   ├── TESTING.md
+│   ├── INTERVIEW_DEMO.md
+│   └── screenshots/             # 8 privacy-reviewed UI screenshots (desktop + mobile)
+├── tests/                       # 21 Python cross-service regression test modules
+├── start-local.ps1              # Start 11 services on 127.0.0.1 in dependency order
+├── stop-local.ps1               # Stop tracked local service PIDs safely
+├── check-health.ps1             # Accurate UP / REGISTERED BUT UNVERIFIED / STARTING / DOWN
+├── demo-start.ps1               # One-command protected demo + Quick Tunnel launcher
+├── demo-stop.ps1                # Safe demo shutdown & ephemeral file cleanup
+├── DEPLOYMENT_HYBRID.md         # Hybrid Cloudflare Pages + TiDB + local backend guide
+└── README.md
 ```
 
 ---
 
-## 22. Application Screenshots
+## Quick Start (Summary)
 
-No static UI screenshots are currently committed inside the repository. To display project visuals here for reviewers and recruiters, capture screenshots of the live application and save them under `docs/screenshots/`:
+Full instructions and environment variable placeholders are in [docs/SETUP.md](docs/SETUP.md).
 
-| Planned View | Recommended File Path |
-|---|---|
-| Public Landing Page | `docs/screenshots/landing-page.png` |
-| Role-Based Login Page | `docs/screenshots/login.png` |
-| Admin Dashboard & Fraud Monitoring | `docs/screenshots/admin-dashboard.png` |
-| Faculty Live Session & QR Generator | `docs/screenshots/faculty-qr-session.png` |
-| Student Multi-Step Verification Flow | `docs/screenshots/student-verification.png` |
-| Collapsed / Expanded Sidebar View | `docs/screenshots/sidebar-navigation.png` |
+```powershell
+# 1. Install & build frontend (npm only)
+cd frontend && npm ci && npm run build && cd ..
 
----
+# 2. Load TiDB credentials & ephemeral secrets securely (Windows PowerShell)
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\demo-set-env.ps1 -SchemaPrefix demo_
 
-## 23. Security Features
+# 3. Start all 11 loopback services + protected proxy + Quick Tunnel
+.\demo-start.ps1 -SchemaPrefix demo_ -Profile tidb
 
-- **Password Security:** BCrypt encoding via Spring Security `PasswordEncoder`, forced password update (`mustChangePassword`) prior to dashboard/API access, and zero demo/default passwords in frontend code or `DataInitializer`.
-- **Stateless JWT Verification & Role Isolation:** Independent signature verification in API services and FastAPI `get_current_user`, preventing role tampering or cross-student resource access (`verify_student_access`).
-- **Cryptographic Tokens & Privacy-Preserving Identifiers:** Session QR tokens are SHA-256 hashed before storage; device signals are canonicalized and SHA-256 salted per student (`device_fingerprint_hash`) rather than exposing raw hardware signals.
-- **Anti-Tampering Internal Signal Channel:** Verification statuses (`faceStatus`, `deviceStatus`, `locationStatus`) are accepted from peer microservices only when authenticated with `X-Service-Auth` and matched against the caller's JWT identity.
-- **GPS Replay & Boundary Defenses:** Rejects missing, future (`> 60 s`), stale (`> 5 min`), or low-accuracy (`> 200 m`) GPS readings and enforces immutable faculty session coordinates.
-- **Auditability:** Persists granular attempt trails in `attendance_verification_attempts`, `device_verification_attempts`, `location_verification_attempts`, `fraud_assessments`, `triggered_rules`, and `ml_attendance_features`.
+# 4. Check accurate readiness across all services
+.\check-health.ps1
+
+# 5. Stop cleanly
+.\demo-stop.ps1 -IncludeBackend
+```
 
 ---
 
-## 24. Future Enhancements
+## Testing & Verification Summary
 
-- **Passive / Active Face Liveness Detection:** Integrate anti-spoofing models (e.g., MiniFASNet / blink or head-pose challenges) into `ml-service` to defend against printed photos and screen replays.
-- **Polygon Campus Geofencing:** Upgrade radius checks in `location-service` with spatial polygon containment (e.g., JTS Topology Suite / MySQL Spatial types) for multi-building classrooms.
-- **Impossible-Travel Velocity Checks:** Correlate consecutive `location_verification_attempts` timestamps and coordinates across sessions.
-- **Automated ML Retraining Pipeline:** Periodically retrain `IsolationForest` on anonymized production records from `attendance_ml_db.ml_attendance_features` with precision/recall tracking against confirmed fraud labels.
-- **Containerized Orchestration & Centralized Secrets:** Add Docker Compose / Kubernetes manifests and Vault/Spring Cloud Config integration for zero-manual-step deployment.
+- **Java Spring Boot tests:** `160 / 160` passed (H2 test profile baseline)
+- **Python ML tests:** `39 / 39` passed (`pytest`)
+- **Frontend:** `npm ci` (`209` packages) and `npm run build` (`1,792` modules) passed on Node `v22.22.3`
+- **Cloudflare Pages public build:** `1.06 MB`, zero `localhost` or `github.io` leaks, verified offline `503` behavior via Chrome CDP
+- **Demo proxy security tests:** `15 / 15` loopback + live HTTPS gate checks passed (including cross-origin `403` and biometric `403` default blocks)
+- **TiDB isolation integrity:** `19 / 19` canonical table SHA-256 checksums unchanged across original schemas
+
+Full record: [docs/TESTING.md](docs/TESTING.md).
 
 ---
 
-## 25. Author Information
+## Documentation Index
 
-- **Primary Author:** Yadesh ([@yadesh-coder](https://github.com/yadesh-coder))
-- **Contributor:** [@Visothan](https://github.com/Visothan)
-- **Repository:** https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection
-- **License:** [MIT License](LICENSE)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system topology, call matrix, schema ownership, verification pipeline
+- [docs/SETUP.md](docs/SETUP.md) — local setup, build commands, environment placeholders, demo provisioning
+- [docs/API_OVERVIEW.md](docs/API_OVERVIEW.md) — gateway routes, role access, internal & proxy-blocked paths
+- [docs/SECURITY.md](docs/SECURITY.md) — JWT, RBAC, `X-Service-Auth`, anti-spoofing controls, demo proxy protections
+- [docs/TESTING.md](docs/TESTING.md) — verified test counts, Phase 4 checks, known test limitations
+- [docs/INTERVIEW_DEMO.md](docs/INTERVIEW_DEMO.md) — repeatable 5-minute interview demonstration runbook
+- [DEPLOYMENT_HYBRID.md](DEPLOYMENT_HYBRID.md) — Cloudflare Pages build settings and card-free hybrid deployment guide
+
+---
+
+## Current Limitations
+
+- **Hybrid hosting:** Public preview hosts the static frontend only; authentication and API workflows require starting the local 11-service backend on demand.
+- **Biometric model licensing:** InsightFace `buffalo_sc` weights are limited to non-commercial research/academic use; biometric routes are blocked (`403`) by default on the public demo proxy.
+- **No face liveness model yet:** Dedicated anti-spoofing (printed photo / screen replay detection) is not yet implemented.
+- **Synthetic ML training data:** `IsolationForest` is trained on synthetic records generated by `train_model.py`; real-world fraud detection precision/recall is not claimed.
+- **Ephemeral Quick Tunnel URLs:** Each `demo-start.ps1` run generates a new random `trycloudflare.com` hostname whose DNS propagation can take 10–60+ seconds.
+- **Partial Actuator coverage:** 9 of 10 Java services do not expose `/actuator/health`, so `check-health.ps1` reports them honestly as `REGISTERED BUT UNVERIFIED`.
+
+## Future Improvements
+
+- Add passive/active face liveness detection in `ml-service`.
+- Expose `/actuator/health` across all remaining Java microservices.
+- Support polygon campus geofencing and impossible-travel velocity correlation.
+- Add automated ML retraining and evaluation pipelines against labeled audit outcomes.
+- Explore containerized orchestration once dedicated cloud compute budget is available.
+
+---
+
+## Author
+
+- **Yadesh M** — [@yadesh-coder](https://github.com/yadesh-coder)
+- Repository: [https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection](https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection)
+- Contributor: [@Visothan](https://github.com/Visothan)

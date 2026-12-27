@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -9,7 +10,7 @@ import { useToast } from '../../context/ToastContext';
 import { studentService } from '../../services/studentService';
 import { KeyRound, ShieldAlert, AlertCircle } from 'lucide-react';
 
-export const StudentChangePasswordPage = () => {
+const StudentChangePasswordPageInner = () => {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
   const { addToast } = useToast();
@@ -131,3 +132,16 @@ export const StudentChangePasswordPage = () => {
     </div>
   );
 };
+
+export const StudentChangePasswordPage = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Change Password"
+      subtitle="Account password updates."
+      feature="Password modification"
+      backPath="/student/profile"
+      backLabel="Back to Profile"
+    />
+  ) : (
+    <StudentChangePasswordPageInner />
+  );

@@ -8,6 +8,7 @@ import { EnrollmentStepper } from '../../components/student/EnrollmentStepper';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { studentService } from '../../services/studentService';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import {
   UserCheck,
   Camera,
@@ -20,7 +21,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
-export const FirstTimeSetup = () => {
+const FirstTimeSetupInner = () => {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
   const { addToast } = useToast();
@@ -699,3 +700,16 @@ export const FirstTimeSetup = () => {
     </div>
   );
 };
+
+export const FirstTimeSetup = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Biometric & Device Setup"
+      subtitle="First-time face enrollment and device registration."
+      feature="Face enrollment and device registration"
+      backPath="/student/dashboard"
+      backLabel="Back to Dashboard"
+    />
+  ) : (
+    <FirstTimeSetupInner />
+  );

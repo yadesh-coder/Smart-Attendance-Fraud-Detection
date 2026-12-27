@@ -717,9 +717,11 @@ function getMockResponse(endpoint, method, body) {
 const DEFAULT_GET_TIMEOUT_MS = 12000;
 const DEFAULT_MUTATION_TIMEOUT_MS = 15000;
 const LONG_OP_TIMEOUT_MS = 30000;
+const CLOUD_DEMO_TIMEOUT_MS = 35000;
 
 function resolveTimeoutMs(endpoint, method, explicitTimeout) {
   if (typeof explicitTimeout === 'number' && explicitTimeout > 0) return explicitTimeout;
+  if (import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo') return CLOUD_DEMO_TIMEOUT_MS;
   const clean = String(endpoint || '').toLowerCase();
   if (clean.includes('/face/') || clean.includes('/ml/')) return LONG_OP_TIMEOUT_MS;
   return method === 'GET' ? DEFAULT_GET_TIMEOUT_MS : DEFAULT_MUTATION_TIMEOUT_MS;
@@ -771,6 +773,16 @@ async function request(
       'Backend service is currently offline for this public preview. Live authentication and attendance verification are available only during scheduled demonstrations.',
       503,
       { backendUnavailable: true }
+    );
+  }
+
+  const isCloudDemoUnconfigured =
+    import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo' && !baseUrl;
+  if (isCloudDemoUnconfigured && cleanEndpoint.startsWith('/api/')) {
+    throw new ApiError(
+      'Cloud demonstration API URL is not configured. Available during a live demonstration.',
+      503,
+      { backendUnavailable: true, code: 'DEMO_FEATURE_UNAVAILABLE' }
     );
   }
 

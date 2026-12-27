@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
 import { Plus, Trash2, Building2, AlertTriangle, X } from 'lucide-react';
@@ -83,12 +84,18 @@ export const DepartmentManagement = () => {
             variant="primary"
             size="sm"
             icon={<Plus className="w-4 h-4" />}
+            disabled={isCloudDemoMode()}
+            title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
             onClick={() => setIsAddOpen(true)}
           >
             Add Department
           </Button>
         }
       />
+
+      {isCloudDemoMode() && (
+        <CloudDemoBanner compact feature="Department modifications" />
+      )}
 
       {/* Add Department Modal */}
       {isAddOpen && (
@@ -223,6 +230,8 @@ export const DepartmentManagement = () => {
                         variant="outline"
                         size="sm"
                         icon={<Trash2 className="w-3.5 h-3.5 text-red-500" />}
+                        disabled={isCloudDemoMode()}
+                        title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
                         onClick={() => { setConfirmModalDept(d); setDeleteError(null); }}
                         className="hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 border-red-200 dark:border-red-900/60 text-red-600"
                       >

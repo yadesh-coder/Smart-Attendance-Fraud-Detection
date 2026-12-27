@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useParams, useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -11,7 +12,7 @@ import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
 import { ArrowLeft, Save } from 'lucide-react';
 
-export const EditFaculty = () => {
+const EditFacultyInner = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { addToast } = useToast();
@@ -233,3 +234,16 @@ export const EditFaculty = () => {
     </div>
   );
 };
+
+export const EditFaculty = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Edit Faculty"
+      subtitle="Faculty record modification."
+      feature="Faculty editing"
+      backPath="/admin/faculty"
+      backLabel="Back to Faculty"
+    />
+  ) : (
+    <EditFacultyInner />
+  );

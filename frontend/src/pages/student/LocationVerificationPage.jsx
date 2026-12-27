@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -32,7 +33,7 @@ const QUALITY_STYLE = {
  * PERMISSION_DENIED | SERVICES_DISABLED | TIMEOUT | POOR_ACCURACY |
  * STALE_LOCATION | BOUNDARY_UNCERTAIN | OUTSIDE_RADIUS | VERIFIED | SERVICE_UNAVAILABLE
  */
-export const LocationVerificationPage = () => {
+const LocationVerificationPageInner = () => {
   const navigate = useNavigate();
   const { activeSession, stepData, updateStepData } = useVerification();
   const gps = useHighAccuracyLocation({ timeoutMs: 20000, goodAccuracyMeters: 25, maxAccuracyMeters: 200 });
@@ -360,3 +361,16 @@ export const LocationVerificationPage = () => {
     </div>
   );
 };
+
+export const LocationVerificationPage = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="3. Location Verification"
+      subtitle="Browser GPS geofencing check."
+      feature="GPS location verification"
+      backPath="/student/dashboard"
+      backLabel="Back to Dashboard"
+    />
+  ) : (
+    <LocationVerificationPageInner />
+  );

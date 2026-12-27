@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -300,13 +301,16 @@ export const StudentProfile = () => {
               />
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 space-y-2">
+              {isCloudDemoMode() && (
+                <CloudDemoBanner compact feature="Password modification" />
+              )}
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 icon={<KeyRound className="w-4 h-4" />}
-                disabled={isChangingPassword}
+                disabled={isChangingPassword || isCloudDemoMode()}
                 className="w-full justify-center"
               >
                 {isChangingPassword ? 'Updating Password...' : 'Change Password'}

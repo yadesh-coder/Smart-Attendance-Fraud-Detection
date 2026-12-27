@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useAuth } from './AuthContext';
 
 const initialStepData = {
   sessionId: null,
@@ -38,8 +39,16 @@ const initialStepData = {
 const VerificationContext = createContext(undefined);
 
 export const VerificationProvider = ({ children }) => {
+  const { user } = useAuth();
   const [activeSession, setActiveSessionState] = useState(null);
   const [stepData, setStepData] = useState(initialStepData);
+  const userKey = user ? `${user.userId ?? user.id ?? user.email}:${user.role ?? ''}` : 'anon';
+
+  // Ensure a previous user's verification state never leaks across logout / account switch.
+  useEffect(() => {
+    setActiveSessionState(null);
+    setStepData(initialStepData);
+  }, [userKey]);
 
   const handleSetActiveSession = (session) => {
     setActiveSessionState(session);

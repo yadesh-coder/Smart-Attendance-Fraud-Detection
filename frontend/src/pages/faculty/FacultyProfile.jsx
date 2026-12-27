@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { facultyService } from '../../services/facultyService';
@@ -236,13 +237,16 @@ export const FacultyProfile = () => {
               />
             </div>
 
-            <div className="pt-3 flex justify-end">
+            <div className="pt-3 flex flex-col gap-2 items-end">
+              {isCloudDemoMode() && (
+                <div className="w-full"><CloudDemoBanner compact feature="Profile editing" /></div>
+              )}
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 icon={<Save className="w-4 h-4" />}
-                disabled={isUpdatingProfile}
+                disabled={isUpdatingProfile || isCloudDemoMode()}
               >
                 {isUpdatingProfile ? 'Saving...' : 'Save Profile'}
               </Button>
@@ -305,13 +309,16 @@ export const FacultyProfile = () => {
               />
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 space-y-2">
+              {isCloudDemoMode() && (
+                <CloudDemoBanner compact feature="Password modification" />
+              )}
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
                 icon={<KeyRound className="w-4 h-4" />}
-                disabled={isChangingPassword}
+                disabled={isChangingPassword || isCloudDemoMode()}
                 className="w-full justify-center"
               >
                 {isChangingPassword ? 'Updating...' : 'Change Password'}

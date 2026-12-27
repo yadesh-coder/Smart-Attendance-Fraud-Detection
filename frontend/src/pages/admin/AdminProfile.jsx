@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { FormInput } from '../../components/forms/FormInput';
 import { PasswordInput } from '../../components/forms/PasswordInput';
 import { StatusBadge } from '../../components/common/StatusBadge';
@@ -165,11 +166,14 @@ export const AdminProfile = () => {
               type="submit"
               variant="primary"
               size="sm"
-              disabled={profileSaving}
+              disabled={profileSaving || isCloudDemoMode()}
               icon={<Save className="w-3.5 h-3.5" />}
             >
               {profileSaving ? 'Saving Profile...' : 'Save Profile Changes'}
             </Button>
+            {isCloudDemoMode() && (
+              <CloudDemoBanner compact feature="Profile editing" />
+            )}
           </form>
         </Card>
       </div>
@@ -205,11 +209,14 @@ export const AdminProfile = () => {
             type="submit"
             variant="primary"
             size="sm"
-            disabled={passwordSaving}
+            disabled={passwordSaving || isCloudDemoMode()}
             icon={<Lock className="w-3.5 h-3.5" />}
           >
             {passwordSaving ? 'Updating Password...' : 'Update Password'}
           </Button>
+          {isCloudDemoMode() && (
+            <CloudDemoBanner compact feature="Password modification" />
+          )}
         </form>
       </Card>
     </div>

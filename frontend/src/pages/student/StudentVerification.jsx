@@ -1,4 +1,5 @@
 import React from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -8,7 +9,7 @@ import { VerificationStepper } from '../../components/student/VerificationSteppe
 import { useVerification } from '../../context/VerificationContext';
 import { BookOpen, User, Clock, ArrowRight, ShieldCheck, QrCode, Camera, MapPin, Smartphone, AlertCircle } from 'lucide-react';
 
-export const StudentVerification = () => {
+const StudentVerificationInner = () => {
   const navigate = useNavigate();
   const { activeSession, stepData } = useVerification();
 
@@ -123,3 +124,16 @@ export const StudentVerification = () => {
     </div>
   );
 };
+
+export const StudentVerification = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Attendance Verification"
+      subtitle="Multi-factor attendance submission workflow."
+      feature="Live attendance verification"
+      backPath="/student/live-sessions"
+      backLabel="Back to Live Sessions"
+    />
+  ) : (
+    <StudentVerificationInner />
+  );

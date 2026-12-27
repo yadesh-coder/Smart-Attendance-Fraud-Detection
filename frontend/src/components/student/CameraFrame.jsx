@@ -64,6 +64,10 @@ export const CameraFrame = ({
   };
 
   useEffect(() => {
+    if (import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo') {
+      setHasPermission(false);
+      return undefined;
+    }
     startCamera();
     return () => {
       if (streamRef.current) {

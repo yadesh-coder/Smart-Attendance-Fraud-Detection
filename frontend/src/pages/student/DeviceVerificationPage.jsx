@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -8,7 +9,7 @@ import { useVerification } from '../../context/VerificationContext';
 import { verificationService } from '../../services/verificationService';
 import { Smartphone, RefreshCw, ShieldCheck, AlertCircle, CheckCircle2, ShieldAlert } from 'lucide-react';
 
-export const DeviceVerificationPage = () => {
+const DeviceVerificationPageInner = () => {
   const navigate = useNavigate();
   const { activeSession, stepData, updateStepData } = useVerification();
 
@@ -196,3 +197,16 @@ export const DeviceVerificationPage = () => {
     </div>
   );
 };
+
+export const DeviceVerificationPage = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="4. Device Verification"
+      subtitle="Registered browser device binding verification."
+      feature="Device verification"
+      backPath="/student/dashboard"
+      backLabel="Back to Dashboard"
+    />
+  ) : (
+    <DeviceVerificationPageInner />
+  );

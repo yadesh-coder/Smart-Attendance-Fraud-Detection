@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -9,7 +10,7 @@ import { useVerification } from '../../context/VerificationContext';
 import { verificationService } from '../../services/verificationService';
 import { AlertCircle, Clock, User, BookOpen, RefreshCw, XCircle, CheckCircle, QrCode, KeyRound } from 'lucide-react';
 
-export const QRVerificationPage = () => {
+const QRVerificationPageInner = () => {
   const navigate = useNavigate();
   const { activeSession, updateStepData, stepData } = useVerification();
 
@@ -257,3 +258,16 @@ export const QRVerificationPage = () => {
     </div>
   );
 };
+
+export const QRVerificationPage = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="1. QR Verification"
+      subtitle="Dynamic QR scanning and attendance code entry."
+      feature="QR scanning and code submission"
+      backPath="/student/live-sessions"
+      backLabel="Back to Live Sessions"
+    />
+  ) : (
+    <QRVerificationPageInner />
+  );

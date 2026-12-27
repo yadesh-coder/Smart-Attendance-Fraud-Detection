@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { EmptyState } from '../../components/common/EmptyState';
 import { SearchBar } from '../../components/tables/SearchBar';
 import { DataTable } from '../../components/tables/DataTable';
@@ -143,6 +144,8 @@ export const AttendanceSessions = () => {
                 variant="outline"
                 size="sm"
                 icon={<StopCircle className="w-3.5 h-3.5" />}
+                disabled={isCloudDemoMode()}
+                title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
                 onClick={(e) => handleCloseSession(s.id, e)}
               >
                 Close
@@ -175,12 +178,18 @@ export const AttendanceSessions = () => {
             variant="primary"
             size="sm"
             icon={<Plus className="w-4 h-4" />}
+            disabled={isCloudDemoMode()}
+            title={isCloudDemoMode() ? 'Available during a live demonstration.' : undefined}
             onClick={() => navigate('/faculty/sessions/create')}
           >
             Create Session
           </Button>
         }
       />
+
+      {isCloudDemoMode() && (
+        <CloudDemoBanner compact feature="Session creation and closure" />
+      )}
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center justify-between">

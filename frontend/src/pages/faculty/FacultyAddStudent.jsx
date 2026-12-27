@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -14,7 +15,7 @@ import {
 import { departmentService } from '../../services/departmentService';
 import { ArrowLeft, Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 
-export const FacultyAddStudent = () => {
+const FacultyAddStudentInner = () => {
   const navigate = useNavigate();
   const { addToast } = useToast();
 
@@ -395,3 +396,16 @@ export const FacultyAddStudent = () => {
     </div>
   );
 };
+
+export const FacultyAddStudent = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="Add Student"
+      subtitle="Student account provisioning."
+      feature="Student creation"
+      backPath="/faculty/students"
+      backLabel="Back to Students"
+    />
+  ) : (
+    <FacultyAddStudentInner />
+  );

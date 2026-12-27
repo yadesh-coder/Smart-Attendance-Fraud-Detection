@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -9,7 +10,7 @@ import { useVerification } from '../../context/VerificationContext';
 import { verificationService } from '../../services/verificationService';
 import { BookOpen, User, Calendar, Clock, AlertCircle, ShieldAlert, RefreshCw } from 'lucide-react';
 
-export const FaceVerificationPage = () => {
+const FaceVerificationPageInner = () => {
   const navigate = useNavigate();
   const { activeSession, stepData, updateStepData } = useVerification();
   const [error, setError] = useState(null);
@@ -227,3 +228,16 @@ export const FaceVerificationPage = () => {
     </div>
   );
 };
+
+export const FaceVerificationPage = () =>
+  isCloudDemoMode() ? (
+    <CloudDemoRestrictionCard
+      title="2. Biometric Face Verification"
+      subtitle="Camera-based identity verification using ArcFace."
+      feature="Camera capture and face verification"
+      backPath="/student/dashboard"
+      backLabel="Back to Dashboard"
+    />
+  ) : (
+    <FaceVerificationPageInner />
+  );
