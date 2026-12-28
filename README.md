@@ -11,12 +11,25 @@ A full-stack academic attendance platform designed to prevent and detect proxy a
 
 ## Live Demo
 
-- **Live Website:** [smart-attendance-fraud-detection.pages.dev](https://smart-attendance-fraud-detection.pages.dev/)
-- **Sign In:** [smart-attendance-fraud-detection.pages.dev/login](https://smart-attendance-fraud-detection.pages.dev/login)
-- **Backend Health:** [demo-service /api/health](https://demo-service-production-3c8fa94a.up.railway.app/api/health) · [Readiness (/api/ready)](https://demo-service-production-3c8fa94a.up.railway.app/api/ready)
-- **GitHub Repository:** [yadesh-coder/Smart-Attendance-Fraud-Detection](https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection)
+| Resource | Details |
+| :--- | :--- |
+| **Live Website** | [smart-attendance-fraud-detection.pages.dev](https://smart-attendance-fraud-detection.pages.dev/) |
+| **Login** | [smart-attendance-fraud-detection.pages.dev/login](https://smart-attendance-fraud-detection.pages.dev/login) |
+| **Backend Health** | [demo-service /api/health](https://demo-service-production-3c8fa94a.up.railway.app/api/health) · [Readiness (/api/ready)](https://demo-service-production-3c8fa94a.up.railway.app/api/ready) |
+| **GitHub Repository** | [yadesh-coder/Smart-Attendance-Fraud-Detection](https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection) |
+| **Demo Administrator** | **Name:** Mei · **Email:** `mei@college.edu` · **Password:** Available upon request · **Role:** Administrator · **Access:** Read-only |
 
-The hosted application provides read-only exploration across Student, Faculty, and Administrator dashboards using synthetic data. No passwords, database credentials, or signing secrets are published in this repository.
+Recruiters can explore the hosted demo across:
+
+- Administrator dashboard
+- Student and faculty management overview
+- Subject and department information
+- Attendance analytics
+- Fraud detection and monitoring
+- System settings overview
+- Synthetic demonstration data
+
+Write operations are restricted in the hosted demonstration for security purposes. No passwords, database credentials, or JWT secrets are published in this repository.
 
 ## Project Overview
 
