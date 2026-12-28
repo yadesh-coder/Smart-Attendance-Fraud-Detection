@@ -314,7 +314,10 @@ export const SessionDetails = () => {
               sessionToken={qrTokenData.token || session.id}
               qrData={qrTokenData.qrData}
               attendanceCode={session.attendanceCode}
-              expiresAt={qrTokenData.expiresAt || session.endTime}
+              expiresAt={qrTokenData.expiresAt}
+              endAt={session.endAt}
+              endTime={session.endTime}
+              sessionDate={session.sessionDate || session.date}
               status={session.status}
               onRefresh={fetchSessionData}
             />

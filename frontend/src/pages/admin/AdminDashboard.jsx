@@ -6,8 +6,19 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ErrorState } from '../../components/common/ErrorState';
 import { FraudStatusBadge } from '../../components/common/FraudStatusBadge';
 import { RiskBadge } from '../../components/common/RiskBadge';
-import { ChevronRight, Settings, Users, GraduationCap, ShieldAlert, Building2 } from 'lucide-react';
+import { ChevronRight, Settings, Users, GraduationCap, ShieldAlert, Building2, RefreshCw } from 'lucide-react';
 import { adminService } from '../../services/adminService';
+
+const healthBadgeClass = (value) => {
+  const s = String(value || 'UNAVAILABLE').toUpperCase();
+  if (['READY', 'UP', 'CONNECTED', 'LOADED', 'TRUE'].includes(s)) {
+    return 'bg-[#4ADE80]/12 text-[#4ADE80] border-[#4ADE80]/30';
+  }
+  if (['DISABLED', 'NOT_CONFIGURED', 'MODEL_NOT_LOADED', 'DEGRADED'].includes(s)) {
+    return 'bg-[#F59E0B]/12 text-[#F59E0B] border-[#F59E0B]/30';
+  }
+  return 'bg-[#F87171]/12 text-[#F87171] border-[#F87171]/30';
+};
 
 export const AdminDashboard = () => {
   const navigate = useNavigate();
@@ -16,18 +27,32 @@ export const AdminDashboard = () => {
   const [metrics, setMetrics] = useState(null);
   const [activities, setActivities] = useState([]);
   const [fraudAlerts, setFraudAlerts] = useState([]);
+  const [health, setHealth] = useState(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  const fetchPlatformHealth = async () => {
+    setHealthLoading(true);
+    try {
+      const h = await adminService.getPlatformHealth();
+      setHealth(h || { status: 'UNAVAILABLE' });
+    } finally {
+      setHealthLoading(false);
+    }
+  };
 
   const fetchDashboardData = async () => {
     setError(false);
     try {
-      const [mRes, aRes, fRes] = await Promise.allSettled([
+      const [mRes, aRes, fRes, hRes] = await Promise.allSettled([
         adminService.getDashboardMetrics(),
         adminService.getRecentActivities(),
         adminService.getFraudAlerts(),
+        adminService.getPlatformHealth(),
       ]);
       if (mRes.status === 'fulfilled') setMetrics(mRes.value);
       if (aRes.status === 'fulfilled') setActivities(aRes.value || []);
       if (fRes.status === 'fulfilled') setFraudAlerts(fRes.value || []);
+      if (hRes.status === 'fulfilled') setHealth(hRes.value);
       if (mRes.status === 'rejected' && aRes.status === 'rejected' && fRes.status === 'rejected') {
         setError(true);
       }
@@ -150,15 +175,67 @@ export const AdminDashboard = () => {
             </div>
           </Card>
 
-          <Card title="Platform Health">
-            <div className="space-y-2 text-xs text-[#9CA3AF] leading-relaxed">
-              <p>
-                Live health probes for API Gateway, Eureka, and ML services are not
-                connected to this dashboard endpoint.
-              </p>
-              <p className="text-[11px] text-[#A1A1AA]">
-                Service availability is intentionally not displayed as online here to
-                avoid unverified status indicators.
+          <Card
+            title="Platform Health"
+            action={
+              <button
+                type="button"
+                onClick={fetchPlatformHealth}
+                disabled={healthLoading}
+                aria-label="Refresh platform health"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D4FF00] hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${healthLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            }
+          >
+            <div className="space-y-2.5 text-xs">
+              {[
+                { label: 'API Readiness', value: health?.status || 'UNAVAILABLE' },
+                { label: 'Database', value: health?.database || 'UNAVAILABLE' },
+                { label: 'ML Service', value: health?.mlServiceStatus || 'UNAVAILABLE' },
+                {
+                  label: 'Face Model',
+                  value:
+                    health?.mlFaceReady === true
+                      ? 'READY'
+                      : health?.mlServiceStatus === 'DISABLED' || health?.mlServiceStatus === 'NOT_CONFIGURED'
+                      ? health.mlServiceStatus
+                      : health?.mlFaceReady === false && health?.mlServiceStatus === 'READY'
+                      ? 'MODEL_NOT_LOADED'
+                      : health?.mlServiceStatus === 'TIMEOUT'
+                      ? 'TIMEOUT'
+                      : 'UNAVAILABLE',
+                },
+                {
+                  label: 'Anomaly Model',
+                  value:
+                    health?.mlAnomalyReady === true
+                      ? 'READY'
+                      : health?.mlServiceStatus === 'DISABLED' || health?.mlServiceStatus === 'NOT_CONFIGURED'
+                      ? health.mlServiceStatus
+                      : health?.mlAnomalyReady === false && health?.mlServiceStatus === 'READY'
+                      ? 'MODEL_NOT_LOADED'
+                      : health?.mlServiceStatus === 'TIMEOUT'
+                      ? 'TIMEOUT'
+                      : 'UNAVAILABLE',
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="flex items-center justify-between gap-2 py-1 border-b border-[#232629] last:border-b-0"
+                >
+                  <span className="text-[#A1A1AA]">{item.label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ${healthBadgeClass(item.value)}`}
+                  >
+                    {String(item.value).replace(/_/g, ' ')}
+                  </span>
+                </div>
+              ))}
+              <p className="text-[10px] text-[#858B92] pt-1">
+                Checked on load and manual refresh only (no background keep-alive).
               </p>
             </div>
           </Card>

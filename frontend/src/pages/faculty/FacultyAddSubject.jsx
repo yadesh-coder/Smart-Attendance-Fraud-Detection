@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
+import { isProductionMode } from '../../utils/backendMode';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -214,6 +215,15 @@ export const FacultyAddSubject = () =>
       title="Add Subject"
       subtitle="Subject creation."
       feature="Subject creation"
+      backPath="/faculty/subjects"
+      backLabel="Back to Subjects"
+    />
+  ) : isProductionMode() ? (
+    <CloudDemoRestrictionCard
+      title="Add Subject"
+      subtitle="Administrator permission required."
+      feature="Faculty subject creation"
+      message="In production mode, subjects and faculty assignments are managed by Administrators through the Admin Control Center."
       backPath="/faculty/subjects"
       backLabel="Back to Subjects"
     />

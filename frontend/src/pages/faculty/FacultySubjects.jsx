@@ -9,11 +9,13 @@ import { SearchBar } from '../../components/tables/SearchBar';
 import { DataTable } from '../../components/tables/DataTable';
 import { facultyService } from '../../services/facultyService';
 import { useToast } from '../../context/ToastContext';
+import { isProductionMode } from '../../utils/backendMode';
 import { Plus, Eye, Trash2, BookOpen, AlertCircle, AlertTriangle } from 'lucide-react';
 
 export const FacultySubjects = () => {
   const navigate = useNavigate();
   const { addToast } = useToast();
+  const productionMode = isProductionMode();
   const [subjects, setSubjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -112,15 +114,17 @@ export const FacultySubjects = () => {
           >
             View
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<Trash2 className="w-3.5 h-3.5 text-red-500" />}
-            onClick={() => setSubjectToDelete(s)}
-            className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 border-red-200 dark:border-red-900/60"
-          >
-            Delete
-          </Button>
+          {!productionMode && (
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Trash2 className="w-3.5 h-3.5 text-red-500" />}
+              onClick={() => setSubjectToDelete(s)}
+              className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 border-red-200 dark:border-red-900/60"
+            >
+              Delete
+            </Button>
+          )}
         </div>
       ),
     },
@@ -130,16 +134,22 @@ export const FacultySubjects = () => {
     <div className="space-y-6">
       <PageHeader
         title="Assigned Subjects"
-        subtitle="View assigned courses, course codes, and class session parameters."
+        subtitle={
+          productionMode
+            ? 'View assigned courses, course codes, and class session parameters. Subject catalog changes are managed by Administrators.'
+            : 'View assigned courses, course codes, and class session parameters.'
+        }
         action={
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Plus className="w-4 h-4" />}
-            onClick={() => navigate('/faculty/subjects/add')}
-          >
-            Add Subject
-          </Button>
+          !productionMode ? (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus className="w-4 h-4" />}
+              onClick={() => navigate('/faculty/subjects/add')}
+            >
+              Add Subject
+            </Button>
+          ) : undefined
         }
       />
 
@@ -165,8 +175,8 @@ export const FacultySubjects = () => {
           <EmptyState
             title="No subjects available"
             description="You currently do not have any subjects assigned in your faculty profile."
-            actionLabel="Add Subject"
-            onAction={() => navigate('/faculty/subjects/add')}
+            actionLabel={!productionMode ? 'Add Subject' : undefined}
+            onAction={!productionMode ? () => navigate('/faculty/subjects/add') : undefined}
             icon={<BookOpen className="w-8 h-8" />}
           />
         ) : (

@@ -26,10 +26,13 @@ export const CACHE_TTL = {
 
 const NEVER_CACHE_PATTERNS = [
   '/api/auth/',
+  '/api/health',
+  '/api/ready',
   '/api/student/face/',
   '/api/student/device/',
   '/api/student/location/',
   '/api/student/attendance/verify-',
+  '/api/student/attendance/evaluate',
   '/api/student/attendance/live-sessions',
   '/api/fraud/assessments/',
   '/api/ml/',

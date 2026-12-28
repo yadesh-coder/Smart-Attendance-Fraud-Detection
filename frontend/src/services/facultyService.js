@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { isProductionMode } from '../utils/backendMode';
 
 export const facultyService = {
   // Students Management (Faculty creates students)
@@ -61,6 +62,9 @@ export const facultyService = {
   },
 
   async addStudent(studentData) {
+    if (isProductionMode()) {
+      throw new Error('Student account creation is managed by Administrators in production mode.');
+    }
     if (!studentData.password || String(studentData.password).trim().length < 6) {
       throw new Error('A valid initial password (at least 6 characters) is required to create a student account.');
     }
@@ -91,6 +95,9 @@ export const facultyService = {
   },
 
   async updateStudent(id, studentData) {
+    if (isProductionMode()) {
+      throw new Error('Student record modification is managed by Administrators in production mode.');
+    }
     try {
       const payload = {
         fullName: studentData.name,
@@ -125,6 +132,9 @@ export const facultyService = {
   },
 
   async deactivateStudent(id) {
+    if (isProductionMode()) {
+      throw new Error('Student deactivation is managed by Administrators in production mode.');
+    }
     try {
       await apiClient.delete(`/api/faculty/students/${id}`);
       apiClient.invalidateCache(['/api/faculty/students', '/api/faculty/analytics']);
@@ -175,6 +185,9 @@ export const facultyService = {
   },
 
   async addSubject(subjectData) {
+    if (isProductionMode()) {
+      throw new Error('Subject creation is managed by Administrators in production mode.');
+    }
     const payload = {
       subjectCode: subjectData.subjectCode || subjectData.code || 'CS101',
       subjectName: subjectData.subjectName || subjectData.name || 'Subject Name',
@@ -198,6 +211,9 @@ export const facultyService = {
   },
 
   async updateSubject(id, subjectData) {
+    if (isProductionMode()) {
+      throw new Error('Subject modification is managed by Administrators in production mode.');
+    }
     try {
       const payload = {
         subjectCode: subjectData.subjectCode || subjectData.code,
@@ -224,6 +240,9 @@ export const facultyService = {
   },
 
   async deleteSubject(id) {
+    if (isProductionMode()) {
+      throw new Error('Subject deletion is managed by Administrators in production mode.');
+    }
     try {
       await apiClient.delete(`/api/faculty/subjects/${id}`);
       apiClient.invalidateCache(['/api/faculty/subjects', '/api/subjects']);
@@ -246,6 +265,7 @@ export const facultyService = {
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
+        facultyName: s.facultyName || '',
         date: s.sessionDate || '',
         sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
@@ -277,6 +297,7 @@ export const facultyService = {
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
+        facultyName: s.facultyName || '',
         date: s.sessionDate || '',
         sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
@@ -329,6 +350,10 @@ export const facultyService = {
       signal: options.signal,
     });
     return reports || [];
+  },
+
+  async exportFacultyAttendanceReportsCsv() {
+    return await apiClient.get('/api/faculty/reports/export', { Accept: 'text/csv' });
   },
 
   async createSession(sessionData) {
@@ -384,6 +409,7 @@ export const facultyService = {
         sessionId: s.sessionId || String(s.id),
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
+        facultyName: s.facultyName || '',
         date: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
@@ -495,6 +521,9 @@ export const facultyService = {
   },
 
   async resetStudentDevice(studentId) {
+    if (isProductionMode()) {
+      throw new Error('Device resets require an Administrator (POST /api/admin/students/{id}/device/reset).');
+    }
     return await apiClient.post(`/api/faculty/students/${studentId}/device/reset`);
   },
 };

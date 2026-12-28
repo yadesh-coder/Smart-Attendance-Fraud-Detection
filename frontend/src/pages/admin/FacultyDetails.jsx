@@ -8,9 +8,12 @@ import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ErrorState } from '../../components/common/ErrorState';
 import { EmptyState } from '../../components/common/EmptyState';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { Modal } from '../../components/common/Modal';
+import { PasswordInput } from '../../components/forms/PasswordInput';
+import { isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
-import { ArrowLeft, Edit, Shield, Mail, Phone, Building, UserCheck, UserX, Trash2 } from 'lucide-react';
+import { ArrowLeft, Edit, Shield, Mail, Phone, Building, UserCheck, UserX, Trash2, KeyRound } from 'lucide-react';
 
 export const FacultyDetails = () => {
   const { id } = useParams();
@@ -23,6 +26,35 @@ export const FacultyDetails = () => {
   const [updating, setUpdating] = useState(false);
   const [removeModalOpen, setRemoveModalOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [pwError, setPwError] = useState(null);
+  const [resettingPw, setResettingPw] = useState(false);
+  const cloudDemo = isCloudDemoMode();
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!faculty?.userId) {
+      setPwError('Faculty user account ID is unavailable.');
+      return;
+    }
+    if (newPassword.length < 10 || newPassword.length > 128) {
+      setPwError('Temporary password must be between 10 and 128 characters.');
+      return;
+    }
+    setResettingPw(true);
+    setPwError(null);
+    try {
+      await adminService.resetUserPassword(faculty.userId, newPassword);
+      addToast('success', 'Password Reset', 'Faculty temporary password updated. Must change on next login.');
+      setNewPassword('');
+      setPwModalOpen(false);
+    } catch (err) {
+      setPwError(err?.data?.message || err?.message || 'Failed to reset faculty password.');
+    } finally {
+      setResettingPw(false);
+    }
+  };
 
   const fetchFacultyDetails = async () => {
     if (!id) return;
@@ -191,11 +223,24 @@ export const FacultyDetails = () => {
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"
-              disabled={updating || removing}
+              disabled={cloudDemo || !faculty.userId || updating || removing}
+              icon={<KeyRound className="w-3.5 h-3.5 text-[#D4FF00]" />}
+              onClick={() => {
+                setPwError(null);
+                setNewPassword('');
+                setPwModalOpen(true);
+              }}
+            >
+              Reset Password
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={cloudDemo || updating || removing}
               icon={faculty.status === 'ACTIVE' ? <UserX className="w-3.5 h-3.5 text-amber-600" /> : <UserCheck className="w-3.5 h-3.5 text-emerald-600" />}
               onClick={handleToggleStatus}
             >
@@ -208,7 +253,7 @@ export const FacultyDetails = () => {
             <Button
               variant="danger"
               size="sm"
-              disabled={updating || removing}
+              disabled={cloudDemo || updating || removing}
               icon={<Trash2 className="w-3.5 h-3.5" />}
               onClick={() => setRemoveModalOpen(true)}
             >
@@ -217,6 +262,37 @@ export const FacultyDetails = () => {
           </div>
         </div>
       </Card>
+
+      <Modal
+        isOpen={pwModalOpen}
+        onClose={() => !resettingPw && setPwModalOpen(false)}
+        title="Reset Faculty Password"
+        subtitle={`Sets a temporary password for ${faculty.email}. Must change on next login.`}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleResetPassword} className="space-y-4">
+          {pwError && (
+            <div className="p-3 rounded-lg bg-[#F87171]/10 border border-[#F87171]/35 text-[#F87171] text-xs">
+              {pwError}
+            </div>
+          )}
+          <PasswordInput
+            label="New Temporary Password (min 10 characters) *"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Minimum 10 characters"
+            required
+          />
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#232629]">
+            <Button type="button" variant="outline" size="sm" disabled={resettingPw} onClick={() => setPwModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={resettingPw}>
+              Reset Password
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         isOpen={removeModalOpen}

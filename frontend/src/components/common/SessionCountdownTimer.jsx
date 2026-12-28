@@ -33,7 +33,9 @@ export const SessionCountdownTimer = ({
         }
 
         const dateStr = sessionDate || new Date().toISOString().split('T')[0];
-        const combined = `${dateStr}T${endTime.length === 5 ? endTime + ':00' : endTime}`;
+        const rawTime = endTime.length === 5 ? endTime + ':00' : endTime;
+        const hasOffset = /[zZ]|[+-]\d{2}:\d{2}$/.test(rawTime);
+        const combined = `${dateStr}T${rawTime}${hasOffset ? '' : '+05:30'}`;
         const parsed = new Date(combined).getTime();
         if (!isNaN(parsed) && parsed > 0) return parsed;
       }

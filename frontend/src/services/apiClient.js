@@ -10,10 +10,17 @@ import {
   setInFlight,
 } from '../utils/queryCache';
 
-const getBaseUrl = () => {
-  const env = import.meta.env;
-  return (env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
-};
+import {
+  getApiBaseUrl,
+  getBackendMode,
+  isCloudDemoMode,
+  isDemoMockEnabled,
+  isLoopbackUrl,
+  isProductionMode,
+  isValidHttpUrl,
+} from '../utils/backendMode';
+
+const getBaseUrl = () => getApiBaseUrl();
 
 const getToken = () => {
   return localStorage.getItem('smart_attendance_token');
@@ -721,9 +728,10 @@ const CLOUD_DEMO_TIMEOUT_MS = 35000;
 
 function resolveTimeoutMs(endpoint, method, explicitTimeout) {
   if (typeof explicitTimeout === 'number' && explicitTimeout > 0) return explicitTimeout;
-  if (import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo') return CLOUD_DEMO_TIMEOUT_MS;
+  if (isCloudDemoMode()) return CLOUD_DEMO_TIMEOUT_MS;
   const clean = String(endpoint || '').toLowerCase();
   if (clean.includes('/face/') || clean.includes('/ml/')) return LONG_OP_TIMEOUT_MS;
+  if (isProductionMode()) return method === 'GET' ? 20000 : 25000;
   return method === 'GET' ? DEFAULT_GET_TIMEOUT_MS : DEFAULT_MUTATION_TIMEOUT_MS;
 }
 
@@ -766,8 +774,27 @@ async function request(
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${baseUrl}${cleanEndpoint}`;
 
+  if (isProductionMode() && cleanEndpoint.startsWith('/api/')) {
+    if (!baseUrl || !isValidHttpUrl(baseUrl)) {
+      throw new ApiError(
+        'Production backend URL is missing or invalid. Please configure VITE_API_BASE_URL.',
+        503,
+        { backendUnavailable: true, code: 'PRODUCTION_CONFIG_ERROR' }
+      );
+    }
+    const browserHost = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const isBrowserLocal = browserHost === 'localhost' || browserHost === '127.0.0.1' || browserHost === '::1';
+    if (!isBrowserLocal && isLoopbackUrl(baseUrl)) {
+      throw new ApiError(
+        'Production builds cannot fall back to a localhost backend URL.',
+        503,
+        { backendUnavailable: true, code: 'PRODUCTION_LOCALHOST_FORBIDDEN' }
+      );
+    }
+  }
+
   const isPublicOffline =
-    import.meta.env?.VITE_BACKEND_MODE === 'public' && !baseUrl;
+    getBackendMode() === 'public' && !baseUrl;
   if (isPublicOffline && cleanEndpoint.startsWith('/api/')) {
     throw new ApiError(
       'Backend service is currently offline for this public preview. Live authentication and attendance verification are available only during scheduled demonstrations.',
@@ -777,7 +804,7 @@ async function request(
   }
 
   const isCloudDemoUnconfigured =
-    import.meta.env?.VITE_BACKEND_MODE === 'cloud_demo' && !baseUrl;
+    isCloudDemoMode() && !baseUrl;
   if (isCloudDemoUnconfigured && cleanEndpoint.startsWith('/api/')) {
     throw new ApiError(
       'Cloud demonstration API URL is not configured. Available during a live demonstration.',
@@ -787,9 +814,8 @@ async function request(
   }
 
   const method = (options.method || 'GET').toUpperCase();
-  // Demo mode is strictly opt-in via build-time flag and NEVER triggered by hostname or real API errors.
-  const isDemoMode = import.meta.env?.VITE_DEMO_MODE === 'true';
-  if (isDemoMode) {
+  // Demo mode is strictly opt-in via build-time flag and NEVER enabled in production or on API errors.
+  if (isDemoMockEnabled()) {
     console.warn(`[Demo Mode] Returning isolated mock response for ${method} ${cleanEndpoint}.`);
     let parsedBody;
     if (typeof options.body === 'string') {
@@ -864,7 +890,7 @@ async function request(
         case 404: errorMessage = errorMessage || 'Resource not found'; break;
         case 409: errorMessage = errorMessage || 'Resource conflict'; break;
         case 422: errorMessage = errorMessage || 'Unprocessable entity'; break;
-        case 429: errorMessage = errorMessage || 'Too many requests'; break;
+        case 429: errorMessage = responseData?.message || 'Too many requests. Please wait a moment and try again.'; break;
         case 500: errorMessage = errorMessage || 'Internal server error'; break;
         case 503: errorMessage = errorMessage || 'Service unavailable'; break;
       }

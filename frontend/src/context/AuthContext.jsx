@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
+import { BACKEND_MODE_STORAGE_KEY, getBackendMode } from '../utils/backendMode';
 import { clearQueryCache, setCacheUserScope } from '../utils/queryCache';
 
 const AuthContext = createContext(undefined);
@@ -20,6 +21,17 @@ export const AuthProvider = ({ children }) => {
       }
       const controller = new AbortController();
       activeController = controller;
+
+      const currentMode = getBackendMode();
+      const storedMode = localStorage.getItem(BACKEND_MODE_STORAGE_KEY);
+      if (storedMode && storedMode !== currentMode) {
+        // Prevent reusing tokens/users issued by a different backend mode (e.g. cloud_demo -> production).
+        clearQueryCache();
+        setCacheUserScope(null);
+        localStorage.removeItem('smart_attendance_token');
+        localStorage.removeItem('smart_attendance_user');
+      }
+      localStorage.setItem(BACKEND_MODE_STORAGE_KEY, currentMode);
 
       const token = localStorage.getItem('smart_attendance_token');
       if (!token || token.startsWith('demo-token-')) {
@@ -50,11 +62,25 @@ export const AuthProvider = ({ children }) => {
         if (err?.name === 'AbortError' || controller.signal.aborted || !isMounted) {
           return;
         }
-        if (err?.status === 401 || err?.status === 403) {
+        const errCode = String(err?.data?.code || '').toUpperCase();
+        const isAccountDisabled = ['ACCOUNT_DISABLED', 'ACCOUNT_INACTIVE', 'USER_DISABLED', 'USER_INACTIVE'].includes(errCode);
+        if (err?.status === 401 || (err?.status === 403 && isAccountDisabled)) {
           clearQueryCache();
           setCacheUserScope(null);
           localStorage.removeItem('smart_attendance_token');
           localStorage.removeItem('smart_attendance_user');
+          setUser(null);
+        } else if (err?.status === 403 && errCode === 'PASSWORD_CHANGE_REQUIRED') {
+          try {
+            const cached = localStorage.getItem('smart_attendance_user');
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (parsed && parsed.role) {
+                setUser({ ...parsed, mustChangePassword: true });
+                return;
+              }
+            }
+          } catch {}
           setUser(null);
         } else {
           // Preserve valid session during transient backend restarts / network hiccups
@@ -107,6 +133,7 @@ export const AuthProvider = ({ children }) => {
     setError(null);
     try {
       const response = await authService.login(credentials);
+      localStorage.setItem(BACKEND_MODE_STORAGE_KEY, getBackendMode());
       setCacheUserScope(response.user);
       setUser(response.user);
       localStorage.setItem('smart_attendance_user', JSON.stringify(response.user));

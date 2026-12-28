@@ -9,10 +9,12 @@ import { DataTable } from '../../components/tables/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { facultyService } from '../../services/facultyService';
 import { departmentService } from '../../services/departmentService';
+import { isProductionMode } from '../../utils/backendMode';
 import { Plus, Eye, Edit, UserX, AlertCircle } from 'lucide-react';
 
 export const FacultyStudents = () => {
   const navigate = useNavigate();
+  const productionMode = isProductionMode();
   const [students, setStudents] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -113,14 +115,16 @@ export const FacultyStudents = () => {
           >
             <Eye className="w-4 h-4" />
           </button>
-          <button
-            onClick={() => navigate(`/faculty/students/${s.id}/edit`)}
-            className="p-1.5 text-slate-600 hover:text-[#D4FF00] dark:text-[#A1A1AA] dark:hover:text-[#D4FF00] rounded-md transition-colors"
-            title="Edit Student"
-          >
-            <Edit className="w-4 h-4" />
-          </button>
-          {s.status === 'ACTIVE' && (
+          {!productionMode && (
+            <button
+              onClick={() => navigate(`/faculty/students/${s.id}/edit`)}
+              className="p-1.5 text-slate-600 hover:text-[#D4FF00] dark:text-[#A1A1AA] dark:hover:text-[#D4FF00] rounded-md transition-colors"
+              title="Edit Student"
+            >
+              <Edit className="w-4 h-4" />
+            </button>
+          )}
+          {!productionMode && s.status === 'ACTIVE' && (
             <button
               onClick={async () => {
                 if (window.confirm(`Are you sure you want to deactivate student ${s.name}?`)) {
@@ -144,16 +148,22 @@ export const FacultyStudents = () => {
     <div className="space-y-6">
       <PageHeader
         title="Assigned Students Roster"
-        subtitle="Manage student entries, check biometric enrollment status, and review class mapping."
+        subtitle={
+          productionMode
+            ? 'View assigned students, biometric enrollment readiness, and class mapping. Account changes are managed by Administrators.'
+            : 'Manage student entries, check biometric enrollment status, and review class mapping.'
+        }
         action={
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Plus className="w-4 h-4" />}
-            onClick={() => navigate('/faculty/students/add')}
-          >
-            Add Student
-          </Button>
+          !productionMode ? (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus className="w-4 h-4" />}
+              onClick={() => navigate('/faculty/students/add')}
+            >
+              Add Student
+            </Button>
+          ) : undefined
         }
       />
 
@@ -193,8 +203,8 @@ export const FacultyStudents = () => {
           <EmptyState
             title="No students available"
             description="No students were found matching your criteria in your assigned course sections."
-            actionLabel="Add New Student"
-            onAction={() => navigate('/faculty/students/add')}
+            actionLabel={!productionMode ? 'Add New Student' : undefined}
+            onAction={!productionMode ? () => navigate('/faculty/students/add') : undefined}
           />
         ) : (
           <DataTable

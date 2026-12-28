@@ -9,6 +9,9 @@ export const SessionQRCode = ({
   qrData,
   attendanceCode,
   expiresAt,
+  endAt,
+  endTime,
+  sessionDate,
   status = 'LIVE',
   onRefresh,
   className = '',
@@ -85,7 +88,10 @@ export const SessionQRCode = ({
 
           <div className="flex justify-center">
             <SessionCountdownTimer
-              expiresAt={expiresAt}
+              endAt={endAt}
+              endTime={endTime}
+              sessionDate={sessionDate}
+              expiresAt={endAt || endTime ? undefined : expiresAt}
               status={status}
               size="md"
               onExpire={onRefresh}

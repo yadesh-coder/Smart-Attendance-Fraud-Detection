@@ -6,14 +6,41 @@ import { EmptyState } from '../../components/common/EmptyState';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { SearchBar } from '../../components/tables/SearchBar';
 import { facultyService } from '../../services/facultyService';
-import { FileText, ChevronDown, ChevronUp, Users, Calendar, Clock, BookOpen, RefreshCw, AlertCircle } from 'lucide-react';
+import { useToast } from '../../context/ToastContext';
+import { FileText, ChevronDown, ChevronUp, Users, Calendar, Clock, BookOpen, RefreshCw, AlertCircle, Download } from 'lucide-react';
 
 export const FacultyReports = () => {
+  const { addToast } = useToast();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState('');
   const [expandedSessionId, setExpandedSessionId] = useState(null);
+
+  const handleExportCsv = async () => {
+    setExporting(true);
+    try {
+      const csvText = await facultyService.exportFacultyAttendanceReportsCsv();
+      if (typeof csvText !== 'string' || !csvText.trim()) {
+        throw new Error('No CSV data returned by the server.');
+      }
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'attendance-reports.csv');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      addToast('success', 'CSV Exported', 'Attendance reports downloaded as attendance-reports.csv.');
+    } catch (err) {
+      addToast('error', 'Export Failed', err?.message || 'Unable to export attendance reports CSV.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const fetchReports = async (forceRefresh = false) => {
     setLoading(true);
@@ -84,6 +111,15 @@ export const FacultyReports = () => {
                 {loading ? '…' : error ? '—' : reports.length}
               </span>
             </span>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Download className="w-3.5 h-3.5" />}
+              onClick={handleExportCsv}
+              disabled={loading || exporting || reports.length === 0}
+            >
+              {exporting ? 'Exporting...' : 'Export CSV'}
+            </Button>
             <Button
               variant="outline"
               size="sm"

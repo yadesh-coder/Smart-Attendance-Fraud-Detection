@@ -5,6 +5,7 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { facultyService } from '../../services/facultyService';
+import { isProductionMode } from '../../utils/backendMode';
 import { ArrowLeft, Edit, ShieldCheck, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
 
 export const FacultyStudentDetails = () => {
@@ -86,7 +87,7 @@ export const FacultyStudentDetails = () => {
           />
         </div>
 
-        {student && (
+        {student && !isProductionMode() && (
           <Button
             variant="outline"
             size="sm"
@@ -214,16 +215,22 @@ export const FacultyStudentDetails = () => {
               </div>
 
               {(student.deviceRegistered || student.deviceEnrollmentStatus === 'COMPLETED' || student.deviceEnrollmentStatus === 'REGISTERED') && (
-                <div className="flex justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={resettingDevice}
-                    onClick={handleResetDevice}
-                  >
-                    {resettingDevice ? 'Resetting Device...' : 'Approve Device Reset'}
-                  </Button>
-                </div>
+                isProductionMode() ? (
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px]">
+                    Device resets require Administrator approval in production mode.
+                  </div>
+                ) : (
+                  <div className="flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={resettingDevice}
+                      onClick={handleResetDevice}
+                    >
+                      {resettingDevice ? 'Resetting Device...' : 'Approve Device Reset'}
+                    </Button>
+                  </div>
+                )
               )}
 
               {deviceResetMessage && (

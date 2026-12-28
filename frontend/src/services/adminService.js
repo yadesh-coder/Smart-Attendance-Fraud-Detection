@@ -32,6 +32,7 @@ export const adminService = {
       });
       return (list || []).map(f => ({
         id: String(f.id),
+        userId: f.userId ?? null,
         employeeId: f.employeeId || '',
         name: f.fullName || f.name || '',
         email: f.email || '',
@@ -52,6 +53,7 @@ export const adminService = {
       if (!f) return null;
       return {
         id: String(f.id),
+        userId: f.userId ?? null,
         employeeId: f.employeeId || '',
         name: f.fullName || f.name || '',
         email: f.email || '',
@@ -112,7 +114,7 @@ export const adminService = {
 
   async toggleFacultyStatus(id, newStatus) {
     try {
-      await apiClient.put(`/api/admin/faculty/${id}`, { status: newStatus });
+      await apiClient.put(`/api/admin/faculty/${id}/status`, { status: newStatus });
       apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
       return true;
     } catch {
@@ -126,7 +128,7 @@ export const adminService = {
       apiClient.invalidateCache(['/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
       return { success: true, message: res?.message || 'Faculty member and associated faculty data removed successfully.' };
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.message || 'Failed to remove faculty member.';
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Failed to remove faculty member.';
       return { success: false, message: msg };
     }
   },
@@ -185,14 +187,159 @@ export const adminService = {
     };
   },
 
-  // Subject View APIs (Admin view)
+  async addStudent(data) {
+    if (!data.password || String(data.password).trim().length < 6) {
+      throw new Error('An initial password of at least 6 characters is required.');
+    }
+    const payload = {
+      email: String(data.email || '').trim().toLowerCase(),
+      password: data.password,
+      fullName: String(data.fullName || data.name || '').trim(),
+      studentId: String(data.studentId || data.rollNumber || '').trim(),
+      department: String(data.department || '').trim(),
+      course: String(data.course || 'B.Tech').trim(),
+      semester: String(data.semester || '1').trim(),
+      section: String(data.section || 'A').trim().toUpperCase(),
+      phone: data.phone ? String(data.phone).trim() : '',
+      status: data.status || 'ACTIVE',
+    };
+    const s = await apiClient.post('/api/admin/students', payload);
+    apiClient.invalidateCache(['/api/admin/students', '/api/admin/metrics', '/api/admin/activities']);
+    return {
+      id: String(s.id),
+      userId: s.userId ?? null,
+      rollNumber: s.rollNumber || s.studentId || String(s.id),
+      name: s.fullName || s.name || '',
+      email: s.email || '',
+      phone: s.phone || '',
+      department: s.department || '',
+      course: s.course || '',
+      semester: Number(s.semester || s.academicYear || 1),
+      section: s.section || 'A',
+      faceRegistered: typeof s.faceRegistered === 'boolean' ? s.faceRegistered : false,
+      deviceRegistered: typeof s.deviceRegistered === 'boolean' ? s.deviceRegistered : false,
+      faceEnrollmentStatus: s.faceEnrollmentStatus || 'PENDING',
+      deviceEnrollmentStatus: s.deviceEnrollmentStatus || 'PENDING',
+      enrollmentStatus: s.enrollmentStatus || 'PENDING',
+      status: s.status || 'ACTIVE',
+    };
+  },
+
+  async updateStudent(id, data) {
+    const payload = {
+      fullName: data.fullName ?? data.name,
+      studentId: data.studentId ?? data.rollNumber,
+      department: data.department,
+      course: data.course,
+      semester: data.semester !== undefined && data.semester !== '' ? String(data.semester) : undefined,
+      section: data.section ? String(data.section).trim().toUpperCase() : undefined,
+      phone: data.phone !== undefined ? String(data.phone).trim() : undefined,
+      status: data.status,
+    };
+    const s = await apiClient.put(`/api/admin/students/${id}`, payload);
+    apiClient.invalidateCache(['/api/admin/students', '/api/admin/metrics', '/api/admin/activities']);
+    return {
+      id: String(s.id),
+      userId: s.userId ?? null,
+      rollNumber: s.rollNumber || s.studentId || String(s.id),
+      name: s.fullName || s.name || '',
+      email: s.email || '',
+      phone: s.phone || '',
+      department: s.department || '',
+      course: s.course || '',
+      semester: Number(s.semester || s.academicYear || 1),
+      section: s.section || 'A',
+      faceRegistered: typeof s.faceRegistered === 'boolean' ? s.faceRegistered : null,
+      deviceRegistered: typeof s.deviceRegistered === 'boolean' ? s.deviceRegistered : null,
+      faceEnrollmentStatus: s.faceEnrollmentStatus || 'PENDING',
+      deviceEnrollmentStatus: s.deviceEnrollmentStatus || 'PENDING',
+      enrollmentStatus: s.enrollmentStatus || 'PENDING',
+      status: s.status || 'ACTIVE',
+    };
+  },
+
+  async setStudentStatus(id, status) {
+    const res = await apiClient.put(`/api/admin/students/${id}/status`, { status });
+    apiClient.invalidateCache(['/api/admin/students', '/api/admin/metrics', '/api/admin/activities']);
+    return res;
+  },
+
+  async deleteStudent(id) {
+    try {
+      const res = await apiClient.delete(`/api/admin/students/${id}`);
+      apiClient.invalidateCache(['/api/admin/students', '/api/admin/metrics', '/api/admin/activities']);
+      return { success: true, message: res?.message || 'Student record removed successfully.' };
+    } catch (err) {
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Failed to delete student record.';
+      return { success: false, status: err?.status, message: msg };
+    }
+  },
+
+  async resetUserPassword(userId, newPassword) {
+    if (!userId) {
+      throw new Error('User account ID is unavailable for password reset.');
+    }
+    const trimmed = String(newPassword || '');
+    if (trimmed.length < 10 || trimmed.length > 128) {
+      throw new Error('Temporary password must be between 10 and 128 characters.');
+    }
+    const res = await apiClient.post(`/api/admin/users/${userId}/reset-password`, { newPassword: trimmed });
+    apiClient.invalidateCache(['/api/admin/activities']);
+    return res;
+  },
+
+  async resetStudentDevice(studentId, reason) {
+    const trimmed = String(reason || '').trim();
+    if (trimmed.length < 5 || trimmed.length > 500) {
+      throw new Error('Please provide a reset reason between 5 and 500 characters.');
+    }
+    const res = await apiClient.post(`/api/admin/students/${studentId}/device/reset`, { reason: trimmed });
+    apiClient.invalidateCache(['/api/admin/students', '/api/admin/activities']);
+    return res;
+  },
+
+  async getPlatformHealth() {
+    try {
+      return await apiClient.get('/api/ready');
+    } catch (err) {
+      if (err?.data && (err.data.status || err.data.mlServiceStatus)) {
+        return err.data;
+      }
+      return {
+        status: 'UNAVAILABLE',
+        database: 'UNAVAILABLE',
+        mlServiceStatus: err?.data?.isTimeout ? 'TIMEOUT' : 'UNAVAILABLE',
+        mlFaceReady: false,
+        mlAnomalyReady: false,
+      };
+    }
+  },
+
+  // Subject View & Management APIs (Admin)
   async getSubjectList(options = {}) {
     try {
-      return await apiClient.getCached('/api/admin/subjects', {
+      const list = await apiClient.getCached('/api/admin/subjects', {
         staleTimeMs: apiClient.CACHE_TTL.SUBJECTS,
         forceRefresh: options.forceRefresh,
         signal: options.signal,
       });
+      return (list || []).map((s) => ({
+        id: String(s.id),
+        subjectId: s.subjectId || String(s.id),
+        code: s.code || s.subjectCode || '',
+        subjectCode: s.subjectCode || s.code || '',
+        name: s.name || s.subjectName || '',
+        subjectName: s.subjectName || s.name || '',
+        department: s.department || '',
+        course: s.course || 'B.Tech',
+        academicYear: s.academicYear || '',
+        semester: Number(s.semester || 1),
+        section: s.section || 'A',
+        facultyUserId: s.facultyUserId ?? null,
+        assignedFacultyName: s.assignedFacultyName || s.facultyName || '',
+        enrolledStudentsCount: typeof s.enrolledStudentsCount === 'number' ? s.enrolledStudentsCount : null,
+        status: s.status || 'ACTIVE',
+      }));
     } catch {
       return [];
     }
@@ -200,10 +347,99 @@ export const adminService = {
 
   async getSubjectById(id) {
     try {
-      return await apiClient.get(`/api/admin/subjects/${id}`);
+      const s = await apiClient.get(`/api/admin/subjects/${id}`);
+      if (!s) return null;
+      return {
+        id: String(s.id),
+        subjectId: s.subjectId || String(s.id),
+        code: s.code || s.subjectCode || '',
+        subjectCode: s.subjectCode || s.code || '',
+        name: s.name || s.subjectName || '',
+        subjectName: s.subjectName || s.name || '',
+        department: s.department || '',
+        course: s.course || 'B.Tech',
+        academicYear: s.academicYear || '',
+        semester: Number(s.semester || 1),
+        section: s.section || 'A',
+        facultyUserId: s.facultyUserId ?? null,
+        assignedFacultyName: s.assignedFacultyName || s.facultyName || '',
+        enrolledStudentsCount: typeof s.enrolledStudentsCount === 'number' ? s.enrolledStudentsCount : null,
+        status: s.status || 'ACTIVE',
+      };
     } catch {
       return null;
     }
+  },
+
+  async addSubject(data) {
+    const payload = {
+      subjectCode: String(data.subjectCode || data.code || '').trim().toUpperCase(),
+      subjectName: String(data.subjectName || data.name || '').trim(),
+      department: String(data.department || '').trim(),
+      course: String(data.course || 'B.Tech').trim(),
+      academicYear: data.academicYear ? String(data.academicYear).trim() : String(new Date().getFullYear()),
+      semester: String(data.semester || '1').trim(),
+      section: String(data.section || 'A').trim().toUpperCase(),
+      facultyUserId: data.facultyUserId ? Number(data.facultyUserId) : null,
+      status: data.status || 'ACTIVE',
+    };
+    const res = await apiClient.post('/api/admin/subjects', payload);
+    apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
+    return res;
+  },
+
+  async updateSubject(id, data) {
+    const payload = {
+      subjectCode: data.subjectCode || data.code ? String(data.subjectCode || data.code).trim().toUpperCase() : undefined,
+      subjectName: data.subjectName || data.name ? String(data.subjectName || data.name).trim() : undefined,
+      department: data.department,
+      course: data.course,
+      academicYear: data.academicYear,
+      semester: data.semester !== undefined && data.semester !== '' ? String(data.semester) : undefined,
+      section: data.section ? String(data.section).trim().toUpperCase() : undefined,
+      facultyUserId: data.facultyUserId ? Number(data.facultyUserId) : undefined,
+      status: data.status,
+    };
+    const res = await apiClient.put(`/api/admin/subjects/${id}`, payload);
+    apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
+    return res;
+  },
+
+  async deleteSubject(id) {
+    try {
+      const res = await apiClient.delete(`/api/admin/subjects/${id}`);
+      apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/faculty', '/api/admin/metrics', '/api/admin/activities']);
+      return { success: true, message: res?.message || 'Subject removed successfully.' };
+    } catch (err) {
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Failed to delete subject.';
+      return { success: false, status: err?.status, message: msg };
+    }
+  },
+
+  async assignFacultyToSubject(subjectId, facultyUserId) {
+    const res = await apiClient.put(`/api/admin/subjects/${subjectId}/faculty`, {
+      facultyUserId: Number(facultyUserId),
+    });
+    apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/faculty', '/api/admin/activities']);
+    return res;
+  },
+
+  async listSubjectEnrollments(subjectId) {
+    return (await apiClient.get(`/api/admin/subjects/${subjectId}/students`)) || [];
+  },
+
+  async enrollStudentInSubject(subjectId, studentUserId) {
+    const res = await apiClient.post(`/api/admin/subjects/${subjectId}/students`, {
+      studentUserId: Number(studentUserId),
+    });
+    apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/activities']);
+    return res;
+  },
+
+  async unenrollStudentFromSubject(subjectId, studentUserId) {
+    const res = await apiClient.delete(`/api/admin/subjects/${subjectId}/students/${studentUserId}`);
+    apiClient.invalidateCache(['/api/admin/subjects', '/api/admin/activities']);
+    return res;
   },
 
   // Fraud Monitoring APIs
@@ -312,7 +548,7 @@ export const adminService = {
       apiClient.invalidateCache(['/api/admin/departments', '/api/departments', '/api/admin/activities']);
       return { success: true, message: res?.message || 'Department removed successfully.' };
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.message || 'Failed to remove department.';
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Failed to remove department.';
       return { success: false, message: msg };
     }
   },

@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { isProductionMode } from '../utils/backendMode';
 
 export const verificationService = {
   async verifyQR(sessionId, qrData) {
@@ -216,17 +217,37 @@ export const verificationService = {
       const rawDevice = updateRes.deviceStatus || 'NOT_AVAILABLE';
       const rawLocation = updateRes.locationStatus || 'NOT_AVAILABLE';
 
-      // 3. Retrieve authoritative fraud assessment (ML scoring runs in backend Fraud Service)
+      // 3. In production cloud-api, evaluate response is authoritative (students cannot read confidential /api/fraud/assessments/*)
       let fraudAssessment = null;
-      if (attemptId) {
+      if (attemptId && !isProductionMode()) {
         fraudAssessment = await this.getFraudAssessmentByAttempt(attemptId);
       }
 
-      const decision = fraudAssessment?.decision || updateRes.overallStatus || 'PENDING';
-      const riskLevel = fraudAssessment?.riskLevel || (decision === 'SAFE' ? 'LOW' : decision === 'SUSPICIOUS' ? 'HIGH' : decision === 'REJECTED' ? 'CRITICAL' : 'MEDIUM');
-      const attendanceStatus = decision === 'SAFE' ? 'PRESENT' : decision === 'SUSPICIOUS' ? 'SUSPICIOUS' : decision === 'REJECTED' ? 'REJECTED' : 'PENDING';
+      const decision = fraudAssessment?.decision || updateRes.decision || updateRes.overallStatus || 'PENDING';
+      const riskLevel = fraudAssessment?.riskLevel || updateRes.riskLevel || null;
+      const explicitAttendanceStatus = updateRes.attendanceStatus || updateRes.finalAttendanceStatus || null;
+      const attendanceStatus = explicitAttendanceStatus || (decision === 'SAFE' ? 'PRESENT' : decision === 'SUSPICIOUS' ? 'SUSPICIOUS' : decision === 'REJECTED' ? 'REJECTED' : 'PENDING');
       const mlAnomalyScore = fraudAssessment?.mlAnomalyScore ?? updateRes.mlAnomalyScore ?? null;
       const mlAnomalyLabel = fraudAssessment?.mlAnomalyLabel ?? updateRes.mlAnomalyLabel ?? null;
+      const serverMessage = typeof updateRes.message === 'string' && updateRes.message.trim() ? updateRes.message.trim() : null;
+
+      apiClient.invalidateCache(['/api/student/attendance/history', '/api/student/dashboard', '/api/student/attendance/calendar']);
+
+      const statusMessage = serverMessage || (
+        attendanceStatus === 'ALREADY_MARKED'
+          ? 'Attendance has already been recorded for this session.'
+          : attendanceStatus === 'SESSION_EXPIRED'
+          ? 'This attendance session has expired and can no longer accept submissions.'
+          : attendanceStatus === 'ABSENT'
+          ? 'Attendance was recorded as ABSENT.'
+          : decision === 'SAFE' && attendanceStatus === 'PRESENT'
+          ? 'Multi-factor verification complete. Attendance recorded as PRESENT.'
+          : decision === 'SUSPICIOUS'
+          ? 'Attendance flagged as SUSPICIOUS for faculty review.'
+          : decision === 'PENDING'
+          ? 'Attendance verification is incomplete and remains PENDING.'
+          : 'Attendance verification REJECTED by fraud security engine.'
+      );
 
       return {
         attemptId: attemptId,
@@ -245,18 +266,12 @@ export const verificationService = {
         mlAnomalyLabel: mlAnomalyLabel,
         failedStep: decision === 'REJECTED' ? (rawFace !== 'FACE_MATCH' ? 'FACE' : rawLocation !== 'LOCATION_VALID' ? 'LOCATION' : rawDevice !== 'DEVICE_RECOGNIZED' && rawDevice !== 'DEVICE_VALID' ? 'DEVICE' : 'QR') : null,
         verificationSummary: {
-          qrStatus: rawQr === 'QR_VALID' ? 'VERIFIED' : 'FAILED',
-          faceStatus: rawFace === 'FACE_MATCH' ? 'VERIFIED' : rawFace === 'NOT_AVAILABLE' || rawFace === 'SERVICE_UNAVAILABLE' ? 'PENDING' : 'FAILED',
-          locationStatus: rawLocation === 'LOCATION_VALID' ? 'VERIFIED' : rawLocation === 'NOT_AVAILABLE' ? 'PENDING' : 'FAILED',
-          deviceStatus: rawDevice === 'DEVICE_RECOGNIZED' || rawDevice === 'DEVICE_VALID' ? 'VERIFIED' : rawDevice === 'NEW_DEVICE' ? 'SUSPICIOUS' : rawDevice === 'NOT_AVAILABLE' ? 'PENDING' : 'FAILED',
+          qrStatus: rawQr === 'QR_VALID' ? 'VERIFIED' : rawQr === 'NOT_AVAILABLE' ? 'PENDING' : 'FAILED',
+          faceStatus: rawFace === 'FACE_MATCH' ? 'VERIFIED' : ['NOT_AVAILABLE', 'SERVICE_UNAVAILABLE', 'VERIFICATION_UNAVAILABLE'].includes(rawFace) ? 'PENDING' : 'FAILED',
+          locationStatus: rawLocation === 'LOCATION_VALID' ? 'VERIFIED' : ['NOT_AVAILABLE', 'LOCATION_UNCERTAIN', 'SERVICE_UNAVAILABLE', 'VERIFICATION_UNAVAILABLE'].includes(rawLocation) ? 'PENDING' : 'FAILED',
+          deviceStatus: rawDevice === 'DEVICE_RECOGNIZED' || rawDevice === 'DEVICE_VALID' ? 'VERIFIED' : rawDevice === 'NEW_DEVICE' ? 'SUSPICIOUS' : ['NOT_AVAILABLE', 'SERVICE_UNAVAILABLE'].includes(rawDevice) ? 'PENDING' : 'FAILED',
         },
-        message: decision === 'SAFE'
-          ? 'Multi-factor verification complete. Attendance recorded as PRESENT.'
-          : decision === 'SUSPICIOUS'
-          ? 'Attendance flagged as SUSPICIOUS for faculty review.'
-          : decision === 'PENDING'
-          ? 'Attendance verification is incomplete and remains PENDING.'
-          : 'Attendance verification REJECTED by fraud security engine.',
+        message: statusMessage,
       };
     } catch (err) {
       console.error('Final decision evaluation error:', err);

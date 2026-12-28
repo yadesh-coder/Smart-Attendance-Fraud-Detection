@@ -10,6 +10,9 @@ coverage/
 .env*
 !.env.example
 !backend/demo-service/.env.example
+!backend/cloud-api/.env.example
+!backend/cloud-ml/.env.example
+!frontend/.env.example
 !frontend/.env.production.example
 
 # Maven & Java Backend Build Artifacts
@@ -25,18 +28,25 @@ target/
 .vscode/
 .antigravity/
 
-# Python virtual environments
+# Python virtual environments & caches
 .venv/
 venv/
 __pycache__/
+.pytest_cache/
 *.pyc
+
 # Local development / scratch files
 scratch/
 
-# Local database / generated files
+# Local database / backups / keys / model weights
 *.db
 *.db.*
 *.trace.db
 *.bak
-
 *.bak*
+*.pem
+*.key
+*.sql.gz
+*.sha256
+*.onnx
+*.joblib

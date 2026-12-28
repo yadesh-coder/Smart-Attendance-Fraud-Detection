@@ -25,6 +25,7 @@ export const CloudDemoRestrictionCard = ({
   title = 'Read-Only Cloud Demo',
   subtitle = 'This action is disabled in the lightweight recruiter demonstration.',
   feature,
+  message,
   backPath,
   backLabel = 'Go Back',
 }) => {
@@ -43,9 +44,8 @@ export const CloudDemoRestrictionCard = ({
               {feature ? `${feature} is disabled` : 'Action disabled'}
             </h3>
             <p className="text-xs text-[#A1A1AA] max-w-md mx-auto leading-relaxed">
-              Available during a live demonstration. This read-only cloud environment
-              uses synthetic data and never activates cameras, GPS, device
-              fingerprinting, or database writes.
+              {message ||
+                'Available during a live demonstration. This read-only cloud environment uses synthetic data and never activates cameras, GPS, device fingerprinting, or database writes.'}
             </p>
           </div>
           <div>

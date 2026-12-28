@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
+import { isProductionMode } from '../../utils/backendMode';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -403,6 +404,15 @@ export const FacultyAddStudent = () =>
       title="Add Student"
       subtitle="Student account provisioning."
       feature="Student creation"
+      backPath="/faculty/students"
+      backLabel="Back to Students"
+    />
+  ) : isProductionMode() ? (
+    <CloudDemoRestrictionCard
+      title="Add Student"
+      subtitle="Administrator permission required."
+      feature="Faculty student creation"
+      message="In production mode, student accounts are created and managed by Administrators through the Admin Control Center."
       backPath="/faculty/students"
       backLabel="Back to Students"
     />
