@@ -16,7 +16,6 @@ A full-stack academic attendance platform designed to prevent and detect proxy a
 | **Live Website** | [smart-attendance-fraud-detection.pages.dev](https://smart-attendance-fraud-detection.pages.dev/) |
 | **Login** | [smart-attendance-fraud-detection.pages.dev/login](https://smart-attendance-fraud-detection.pages.dev/login) |
 | **Backend Health** | [demo-service /api/health](https://demo-service-production-3c8fa94a.up.railway.app/api/health) · [Readiness (/api/ready)](https://demo-service-production-3c8fa94a.up.railway.app/api/ready) |
-| **GitHub Repository** | [yadesh-coder/Smart-Attendance-Fraud-Detection](https://github.com/yadesh-coder/Smart-Attendance-Fraud-Detection) |
 
 Recruiters can explore the hosted demo across:
 
