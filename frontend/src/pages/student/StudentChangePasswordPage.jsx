@@ -5,10 +5,11 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { PasswordInput } from '../../components/forms/PasswordInput';
+import { evaluatePasswordRules, isPasswordPolicyValid } from '../../utils/passwordValidation';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { studentService } from '../../services/studentService';
-import { KeyRound, ShieldAlert, AlertCircle } from 'lucide-react';
+import { KeyRound, ShieldAlert, AlertCircle, CheckCircle2, Circle } from 'lucide-react';
 
 const StudentChangePasswordPageInner = () => {
   const navigate = useNavigate();
@@ -36,8 +37,13 @@ const StudentChangePasswordPageInner = () => {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    if (!isPasswordPolicyValid(newPassword)) {
+      setError('New password must satisfy all required security rules.');
+      return;
+    }
+
+    if (currentPassword === newPassword) {
+      setError('New password must differ from current password.');
       return;
     }
 
@@ -99,13 +105,37 @@ const StudentChangePasswordPageInner = () => {
             required
           />
 
-          <PasswordInput
-            label="New Password *"
-            placeholder="Enter new password (min. 6 chars)"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-          />
+          <div className="space-y-2">
+            <PasswordInput
+              label="New Password *"
+              placeholder="Enter new password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+            />
+            {(() => {
+              const r = evaluatePasswordRules(newPassword);
+              const items = [
+                { key: 'len', label: 'At least 8 characters.', met: r.minLength },
+                { key: 'up', label: 'At least one uppercase letter (A-Z).', met: r.hasUppercase },
+                { key: 'num', label: 'At least one number (0-9).', met: r.hasNumber },
+                { key: 'sp', label: 'At least one special character.', met: r.hasSpecial },
+              ];
+              return (
+                <div className="p-3 rounded-xl bg-[#0F1113] border border-[#272A2E] space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#A1A1AA]">Password must contain:</p>
+                  <ul className="space-y-1">
+                    {items.map((item) => (
+                      <li key={item.key} className={`flex items-center gap-2 text-xs ${item.met ? 'text-[#4ADE80]' : 'text-[#858B92]'}`}>
+                        {item.met ? <CheckCircle2 className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" /> : <Circle className="w-3.5 h-3.5 text-[#52525B] shrink-0" />}
+                        <span>{item.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
+          </div>
 
           <PasswordInput
             label="Confirm New Password *"

@@ -249,9 +249,23 @@ export const SubjectDetails = () => {
   const selectClass =
     'w-full px-3 py-2 text-xs rounded-lg border border-[#2A2E33] bg-[#0F1113] text-[#F5F5F5] focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70';
 
-  const deptList = Array.from(
-    new Set([...departments.map((d) => d.name).filter(Boolean), subject.department].filter(Boolean))
-  ).sort();
+  const deptList = useMemo(() => {
+    const byCode = new Map();
+    departments.forEach((d) => {
+      const value = (d.code || d.name || '').trim();
+      if (!value) return;
+      const label = d.code && d.name && d.code !== d.name ? `${d.code} — ${d.name}` : value;
+      byCode.set(value.toUpperCase(), { label, value });
+    });
+    if (subject.department) {
+      const value = String(subject.department).trim();
+      const key = value.toUpperCase();
+      if (!byCode.has(key)) {
+        byCode.set(key, { label: value, value });
+      }
+    }
+    return Array.from(byCode.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [departments, subject.department]);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -490,7 +504,7 @@ export const SubjectDetails = () => {
                 required
               >
                 {deptList.map((d) => (
-                  <option key={d} value={d}>{d}</option>
+                  <option key={d.value} value={d.value}>{d.label}</option>
                 ))}
               </select>
             </div>

@@ -12,7 +12,7 @@ export const StatusBadge = ({ status, className = '' }) => {
     dot = <span className="w-1.5 h-1.5 rounded-full bg-[#D4FF00] animate-pulse shrink-0" />;
   } else if (['PRESENT', 'VERIFIED', 'SAFE', 'COMPLETED', 'FACE_MATCH', 'DEVICE_RECOGNIZED', 'LOCATION_VALID', 'QR_VALID', 'RESOLVED'].includes(s)) {
     styles = 'bg-[#4ADE80]/12 text-[#4ADE80] border-[#4ADE80]/30';
-  } else if (['SUSPICIOUS', 'WARNING', 'MEDIUM', 'PENDING_REVIEW', 'NEW_DEVICE', 'REVIEW'].includes(s)) {
+  } else if (['SUSPICIOUS', 'WARNING', 'MEDIUM', 'PENDING_REVIEW', 'NEW_DEVICE', 'REVIEW', 'MISSED_REVIEW'].includes(s)) {
     styles = 'bg-[#F59E0B]/12 text-[#F59E0B] border-[#F59E0B]/30';
   } else if (['ABSENT'].includes(s)) {
     styles = 'bg-[#F87171]/10 text-[#F87171]/90 border-[#F87171]/25';

@@ -57,17 +57,21 @@ export const LiveSessionCard = ({ session, onJoinSession }) => {
 
       <div className="pt-3 border-t border-[#25282B] flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[#858B92]">
-          {isLive ? 'Ready to verify' : 'Standby'}
+          {session.alreadySubmitted
+            ? `Recorded (${session.attendanceStatus || 'SUBMITTED'})`
+            : isLive
+            ? 'Ready to verify'
+            : 'Standby'}
         </span>
 
         <Button
-          variant={isLive ? 'primary' : 'outline'}
+          variant={isLive && !session.alreadySubmitted ? 'primary' : 'outline'}
           size="sm"
-          disabled={!isLive}
+          disabled={!isLive || !!session.alreadySubmitted}
           icon={<ArrowRight className="w-3.5 h-3.5" />}
           onClick={() => onJoinSession(session)}
         >
-          Join Session
+          {session.alreadySubmitted ? 'Submitted' : 'Join Session'}
         </Button>
       </div>
     </div>

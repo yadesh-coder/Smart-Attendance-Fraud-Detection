@@ -7,6 +7,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 
 @Repository
@@ -98,11 +100,101 @@ public class FraudRepository {
         }
     }
 
+    public record ContextualFeatures(
+            Double locationDistanceMeters,
+            Double locationAccuracyMeters,
+            int studentSessionCount,
+            int studentSubjectAttendanceCount,
+            int studentRecentAttendanceCount,
+            Integer timeSincePreviousAttendance,
+            Integer timeSincePreviousSession
+    ) {
+        public static ContextualFeatures empty() {
+            return new ContextualFeatures(null, null, 0, 0, 0, null, null);
+        }
+    }
+
+    /**
+     * Collects privacy-minimized location telemetry (distance & accuracy ONLY — never raw GPS)
+     * and historical attendance aggregates matching original ml-service/feature_service.py semantics.
+     * Uses TimeUtils.toUtcInstant() for TiDB DATETIME(6) LocalDateTime compatibility and portable
+     * UTC Timestamp parameters compatible with both TiDB/MySQL and H2.
+     */
+    public ContextualFeatures collectContextualFeatures(
+            String attemptId, String sessionId, long studentUserId, String subjectId, Instant evalInstantUtc
+    ) {
+        Instant nowUtc = evalInstantUtc != null ? evalInstantUtc : TimeUtils.nowUtc();
+        Timestamp nowTs = Timestamp.from(nowUtc);
+        Timestamp sevenDaysAgoTs = Timestamp.from(nowUtc.minus(Duration.ofDays(7)));
+
+        Double locDist = null;
+        Double locAcc = null;
+        List<Map<String, Object>> locRows = jdbc.queryForList(
+                "SELECT distance_meters, accuracy FROM " + db("attendance_location_db") + ".location_verification_attempts " +
+                "WHERE student_user_id = ? AND session_id = ? AND attendance_attempt_id = ? " +
+                "ORDER BY id DESC LIMIT 1",
+                studentUserId, sessionId, attemptId
+        );
+        if (!locRows.isEmpty()) {
+            Map<String, Object> lr = ciMap(locRows.get(0));
+            Double d = toFiniteDouble(lr.get("distance_meters"));
+            if (d != null && d >= 0.0) locDist = d;
+            Double a = toFiniteDouble(lr.get("accuracy"));
+            if (a != null && a >= 0.0) locAcc = a;
+        }
+
+        String effectiveSubId = (subjectId == null || subjectId.isBlank()) ? "UNKNOWN" : subjectId;
+        int sessionCount = queryCount(
+                "SELECT COUNT(*) FROM " + db("attendance_db") + ".attendance_sessions WHERE subject_id = ?",
+                effectiveSubId
+        );
+        int subjectAttCount = queryCount(
+                "SELECT COUNT(*) FROM " + db("attendance_db") + ".attendance_records r " +
+                "JOIN " + db("attendance_db") + ".attendance_sessions s ON r.session_id = s.session_id " +
+                "WHERE r.student_user_id = ? AND s.subject_id = ? AND UPPER(r.attendance_status) = 'PRESENT'",
+                studentUserId, effectiveSubId
+        );
+        int recentAttCount = queryCount(
+                "SELECT COUNT(*) FROM " + db("attendance_db") + ".attendance_records " +
+                "WHERE student_user_id = ? AND marked_at >= ? AND UPPER(attendance_status) = 'PRESENT'",
+                studentUserId, sevenDaysAgoTs
+        );
+
+        Integer minSincePrevAtt = null;
+        List<Map<String, Object>> prevAttRows = jdbc.queryForList(
+                "SELECT marked_at FROM " + db("attendance_db") + ".attendance_records " +
+                "WHERE student_user_id = ? AND marked_at < ? ORDER BY marked_at DESC LIMIT 1",
+                studentUserId, nowTs
+        );
+        if (!prevAttRows.isEmpty()) {
+            Instant prevUtc = TimeUtils.toUtcInstant(ciMap(prevAttRows.get(0)).get("marked_at"));
+            if (prevUtc != null) {
+                minSincePrevAtt = (int) Math.max(0L, Duration.between(prevUtc, nowUtc).toMinutes());
+            }
+        }
+
+        Integer minSincePrevSess = null;
+        List<Map<String, Object>> prevSessRows = jdbc.queryForList(
+                "SELECT created_at FROM " + db("attendance_db") + ".attendance_sessions " +
+                "WHERE subject_id = ? AND session_id <> ? AND created_at < ? ORDER BY created_at DESC LIMIT 1",
+                effectiveSubId, sessionId == null ? "" : sessionId, nowTs
+        );
+        if (!prevSessRows.isEmpty()) {
+            Instant prevUtc = TimeUtils.toUtcInstant(ciMap(prevSessRows.get(0)).get("created_at"));
+            if (prevUtc != null) {
+                minSincePrevSess = (int) Math.max(0L, Duration.between(prevUtc, nowUtc).toMinutes());
+            }
+        }
+
+        return new ContextualFeatures(locDist, locAcc, sessionCount, subjectAttCount, recentAttCount, minSincePrevAtt, minSincePrevSess);
+    }
+
     public void upsertMlFeatures(
             String attemptId, String sessionId, long studentUserId, String subjectId,
-            Map<String, Object> f, int ruleCount, String riskLevel, String decision,
+            Map<String, Object> f, ContextualFeatures ctx, int ruleCount, String riskLevel, String decision,
             Double anomalyScore, String anomalyLabel
     ) {
+        ContextualFeatures c = ctx != null ? ctx : ContextualFeatures.empty();
         Timestamp now = TimeUtils.nowUtcTimestamp();
         List<String> existing = jdbc.queryForList(
                 "SELECT feature_id FROM " + db("attendance_ml_db") + ".ml_attendance_features " +
@@ -113,11 +205,17 @@ public class FraudRepository {
             jdbc.update(
                     "UPDATE " + db("attendance_ml_db") + ".ml_attendance_features " +
                     "SET qr_valid = ?, face_valid = ?, device_valid = ?, location_valid = ?, " +
+                    "location_distance_meters = ?, location_accuracy_meters = ?, " +
                     "device_known = ?, device_change_indicator = ?, attendance_hour = ?, attendance_day_of_week = ?, " +
+                    "student_session_count = ?, student_subject_attendance_count = ?, student_recent_attendance_count = ?, " +
+                    "time_since_previous_attendance = ?, time_since_previous_session = ?, " +
                     "fraud_rule_count = ?, deterministic_risk_level = ?, deterministic_decision = ?, " +
                     "anomaly_score = ?, anomaly_label = ? WHERE attempt_id = ? AND feature_version = 'v1'",
                     f.get("qr_valid"), f.get("face_valid"), f.get("device_valid"), f.get("location_valid"),
+                    c.locationDistanceMeters(), c.locationAccuracyMeters(),
                     f.get("device_known"), f.get("device_change_indicator"), f.get("attendance_hour"), f.get("attendance_day_of_week"),
+                    c.studentSessionCount(), c.studentSubjectAttendanceCount(), c.studentRecentAttendanceCount(),
+                    c.timeSincePreviousAttendance(), c.timeSincePreviousSession(),
                     ruleCount, riskLevel, decision, anomalyScore, anomalyLabel, attemptId
             );
             return;
@@ -126,13 +224,18 @@ public class FraudRepository {
         jdbc.update(
                 "INSERT INTO " + db("attendance_ml_db") + ".ml_attendance_features " +
                 "(feature_id, attempt_id, session_id, student_user_id, subject_id, feature_version, timestamp, " +
-                "qr_valid, face_valid, device_valid, location_valid, device_known, device_change_indicator, " +
-                "attendance_hour, attendance_day_of_week, fraud_rule_count, deterministic_risk_level, deterministic_decision, " +
-                "anomaly_score, anomaly_label) " +
-                "VALUES (?, ?, ?, ?, ?, 'v1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "qr_valid, face_valid, device_valid, location_valid, location_distance_meters, location_accuracy_meters, " +
+                "device_known, device_change_indicator, attendance_hour, attendance_day_of_week, " +
+                "student_session_count, student_subject_attendance_count, student_recent_attendance_count, " +
+                "time_since_previous_attendance, time_since_previous_session, " +
+                "fraud_rule_count, deterministic_risk_level, deterministic_decision, anomaly_score, anomaly_label) " +
+                "VALUES (?, ?, ?, ?, ?, 'v1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 featureId, attemptId, sessionId, studentUserId, subjectId == null ? "UNKNOWN" : subjectId, now,
                 f.get("qr_valid"), f.get("face_valid"), f.get("device_valid"), f.get("location_valid"),
+                c.locationDistanceMeters(), c.locationAccuracyMeters(),
                 f.get("device_known"), f.get("device_change_indicator"), f.get("attendance_hour"), f.get("attendance_day_of_week"),
+                c.studentSessionCount(), c.studentSubjectAttendanceCount(), c.studentRecentAttendanceCount(),
+                c.timeSincePreviousAttendance(), c.timeSincePreviousSession(),
                 ruleCount, riskLevel, decision, anomalyScore, anomalyLabel
         );
     }
@@ -143,5 +246,26 @@ public class FraudRepository {
                 String.class, sessionId
         );
         return rows.isEmpty() ? "UNKNOWN" : rows.get(0);
+    }
+
+    private int queryCount(String sql, Object... args) {
+        Integer n = jdbc.queryForObject(sql, Integer.class, args);
+        return n != null ? Math.max(0, n) : 0;
+    }
+
+    private static Double toFiniteDouble(Object v) {
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        return null;
+    }
+
+    private static Map<String, Object> ciMap(Map<String, Object> raw) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : raw.entrySet()) {
+            if (e.getKey() != null) out.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+        }
+        return out;
     }
 }

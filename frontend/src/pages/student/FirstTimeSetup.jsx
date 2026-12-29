@@ -8,6 +8,11 @@ import { EnrollmentStepper } from '../../components/student/EnrollmentStepper';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { studentService } from '../../services/studentService';
+import {
+  registerMediaStream,
+  stopMediaStream,
+  registerSensorCleanup,
+} from '../../utils/mediaCleanup';
 import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import {
   UserCheck,
@@ -119,6 +124,16 @@ const FirstTimeSetupInner = () => {
   // --- STEP 2: Face Enrollment Handlers ---
   const videoRef = React.useRef(null);
   const streamRef = React.useRef(null);
+  const camGenRef = React.useRef(0);
+  const mountedRef = React.useRef(true);
+
+  const stopEnrollmentCamera = React.useCallback(() => {
+    camGenRef.current += 1;
+    if (streamRef.current || videoRef.current) {
+      stopMediaStream(streamRef.current, videoRef.current);
+      streamRef.current = null;
+    }
+  }, []);
 
   // Attach camera stream to video element when ready
   useEffect(() => {
@@ -128,22 +143,44 @@ const FirstTimeSetupInner = () => {
     }
   }, [cameraState]);
 
-  // Teardown camera on unmount
+  // Teardown camera on unmount, hide, close, or logout
   useEffect(() => {
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
+    mountedRef.current = true;
+    const unregister = registerSensorCleanup(stopEnrollmentCamera);
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        stopEnrollmentCamera();
+        setCameraState((prev) => (prev === 'CAMERA_READY' ? 'PERMISSION_REQUIRED' : prev));
       }
     };
-  }, []);
+    const onPageHide = () => stopEnrollmentCamera();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      mountedRef.current = false;
+      unregister();
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      stopEnrollmentCamera();
+    };
+  }, [stopEnrollmentCamera]);
 
   const handleRequestCameraPermission = async () => {
     setFaceError(null);
+    stopEnrollmentCamera();
+    const myGen = ++camGenRef.current;
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
         });
+        if (!mountedRef.current || camGenRef.current !== myGen || document.visibilityState === 'hidden') {
+          stopMediaStream(stream);
+          return;
+        }
+        registerMediaStream(stream);
         streamRef.current = stream;
         setCameraState('CAMERA_READY');
       } else {
@@ -151,6 +188,7 @@ const FirstTimeSetupInner = () => {
         setFaceError('Camera sensors are not supported or available on this device.');
       }
     } catch (err) {
+      if (!mountedRef.current || camGenRef.current !== myGen) return;
       setCameraState('ACCESS_DENIED');
       const errName = err?.name || '';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
@@ -170,7 +208,6 @@ const FirstTimeSetupInner = () => {
     setFaceError(null);
 
     try {
-      // Capture live video frame via canvas
       const canvas = document.createElement('canvas');
       let frameBase64 = '';
       if (
@@ -186,25 +223,28 @@ const FirstTimeSetupInner = () => {
           ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
         }
         frameBase64 = canvas.toDataURL('image/jpeg', 0.95);
+        canvas.width = 0;
+        canvas.height = 0;
       } else {
         setCameraState('FAILED');
         setFaceError('Camera video stream is not ready or has zero dimensions.');
         return;
       }
 
-      // Send face enrollment request to FACE-SERVICE via API Gateway
+      // Stop front camera immediately after capture!
+      stopEnrollmentCamera();
+
       const response = await studentService.submitFaceEnrollment(frameBase64);
+      frameBase64 = '';
       if (response.success) {
         setCameraState('SUCCESS');
         setFaceEnrollmentCompleted(true);
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop());
-        }
       } else {
         setCameraState('FAILED');
         setFaceError(response.message || 'Face processing failed.');
       }
     } catch (err) {
+      stopEnrollmentCamera();
       setCameraState('FAILED');
       setFaceError(err?.message || 'Face enrollment microservice is currently unavailable.');
     }

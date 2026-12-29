@@ -326,16 +326,15 @@ class FacultyIntegrationTest {
                         .content("{\"subjectId\":\"SUB-EXP\",\"latitude\":12.9,\"longitude\":77.5,\"allowedRadiusMeters\":50,\"durationMinutes\":300}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_DURATION"));
 
-        // Create session (CREATED) + duplicate active blocked (409)
+        // Create future/scheduled session -> starts as SCHEDULED (no secrets exposed), or LIVE if immediate
         MvcResult createRes = mvc.perform(post("/api/faculty/attendance/sessions").header("Authorization", "Bearer " + fac1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createOpenSessionBody("SUB-EXP", 12.9716, 77.5946, 50, 45)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("CREATED"))
-                .andExpect(jsonPath("$.qrToken", startsWith("QR_")))
-                .andExpect(jsonPath("$.attendanceCode", matchesPattern("^\\d{6}$")))
+                .andExpect(jsonPath("$.status", anyOf(is("LIVE"), is("SCHEDULED"))))
                 .andReturn();
-        String sid = mapper.readTree(createRes.getResponse().getContentAsString()).get("sessionId").asText();
+        JsonNode createdJson = mapper.readTree(createRes.getResponse().getContentAsString());
+        String sid = createdJson.get("sessionId").asText();
 
         mvc.perform(post("/api/faculty/attendance/sessions").header("Authorization", "Bearer " + fac1)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -349,7 +348,13 @@ class FacultyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allowedRadiusMeters").value(75.0));
 
-        // Start session (CREATED -> LIVE)
+        // Ensure session is LIVE (for late-night test runs where createOpenSessionBody schedules tomorrow 09:00)
+        if ("SCHEDULED".equals(createdJson.get("status").asText())) {
+            String today = LocalDate.now(IST).format(DATE_FMT);
+            jdbc.update("UPDATE prod_attendance_db.attendance_sessions SET session_date=?, start_time='00:00', end_time='23:59', status='CREATED' WHERE session_id=?", today, sid);
+        }
+
+        // Start session (ensures LIVE with dynamic QR + 6-digit code)
         MvcResult startRes = mvc.perform(post("/api/faculty/attendance/sessions/" + sid + "/start").header("Authorization", "Bearer " + fac1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("LIVE"))
@@ -477,7 +482,12 @@ class FacultyIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createOpenSessionBody("SUB-COH", 12.9716, 77.5946, 50, 45)))
                 .andExpect(status().isCreated()).andReturn();
-        String openSid = mapper.readTree(openRes.getResponse().getContentAsString()).get("sessionId").asText();
+        JsonNode openJson = mapper.readTree(openRes.getResponse().getContentAsString());
+        String openSid = openJson.get("sessionId").asText();
+        if ("SCHEDULED".equals(openJson.get("status").asText())) {
+            String today = LocalDate.now(IST).format(DATE_FMT);
+            jdbc.update("UPDATE prod_attendance_db.attendance_sessions SET session_date=?, start_time='00:00', end_time='23:59', status='LIVE' WHERE session_id=?", today, openSid);
+        }
         jdbc.update("INSERT INTO prod_attendance_db.attendance_records (session_id, student_user_id, attendance_status, decision, marked_at) VALUES (?, 7, 'ABSENT', 'ABSENT', CURRENT_TIMESTAMP)", openSid);
         long openRecId = jdbc.queryForObject("SELECT id FROM prod_attendance_db.attendance_records WHERE session_id=?", Long.class, openSid);
 

@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -28,14 +29,29 @@ public class FacultyService {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int MAX_MANUAL_CODE_ATTEMPTS = 8;
+    public static final int QR_ROTATION_INTERVAL_SECONDS = 60;
 
     private final FacultyRepository repo;
     private final AuditLogService audit;
     private final LoginRateLimiter codeRateLimiter = new LoginRateLimiter(MAX_MANUAL_CODE_ATTEMPTS, 300);
+    private volatile Clock clock = Clock.systemUTC();
 
     public FacultyService(FacultyRepository repo, AuditLogService audit) {
         this.repo = repo;
         this.audit = audit;
+    }
+
+    /** Test hook for controllable deterministic clocks; never exposed via HTTP. */
+    public void setClock(Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    private Instant currentInstant() {
+        return clock.instant();
+    }
+
+    private ZonedDateTime currentIst() {
+        return ZonedDateTime.ofInstant(currentInstant(), IST);
     }
 
     // ================= PROFILE =================
@@ -187,14 +203,9 @@ public class FacultyService {
         Map<String, Object> subject = requireOwnedSubject(actor, req.subjectId());
         String subjectId = FacultyRepository.str(subject.get("subject_id"), "");
 
-        // Validate active overlapping sessions for same subject
-        if (!repo.findActiveSessionsForSubject(subjectId).isEmpty()) {
-            throw new CloudApiException(HttpStatus.CONFLICT, "ACTIVE_SESSION_EXISTS",
-                    "An active attendance session already exists for this subject. Close or cancel it first.");
-        }
-
         // Validate GPS coordinates & accuracy
-        if (req.latitude() == null || req.longitude() == null || req.latitude() < -90 || req.latitude() > 90 || req.longitude() < -180 || req.longitude() > 180) {
+        if (req.latitude() == null || req.longitude() == null || !Double.isFinite(req.latitude()) || !Double.isFinite(req.longitude())
+                || req.latitude() < -90 || req.latitude() > 90 || req.longitude() < -180 || req.longitude() > 180) {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_LOCATION", "Valid classroom latitude and longitude are required.");
         }
         if (req.locationAccuracyMeters() != null && (req.locationAccuracyMeters() < 0 || req.locationAccuracyMeters() > 200)) {
@@ -220,30 +231,58 @@ public class FacultyService {
         if (req.endTime() != null && !req.endTime().isBlank()) {
             endTime = req.endTime().trim();
         } else {
-            endTime = LocalTime.parse(startTime.length() >= 5 ? startTime.substring(0, 5) : startTime).plusMinutes(duration).format(TIME_FMT);
+            LocalTime st = parseLocalTime(startTime);
+            endTime = st.plusMinutes(duration).format(TIME_FMT);
         }
-        validateSessionTimeRange(sessionDate, startTime, endTime);
+        ScheduleWindow window = validateSessionSchedule(sessionDate, startTime, endTime, nowIst);
+        String normDate = window.date();
+        String normStart = window.startTime();
+        String normEnd = window.endTime();
+
+        // Overlap validation for same subject OR same faculty + classroom group (dept/sem/sec)
+        checkNoOverlappingSession(actor.userId(), subject, window.startDt(), window.endDt(), null);
 
         String sessionId = "SESS-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String subCode = FacultyRepository.str(subject.get("subject_code"), subjectId);
         String subName = FacultyRepository.str(subject.get("subject_name"), subCode);
-        int qrValiditySec = parseQrValidity(settings);
-        String plainQr = generateQrToken();
-        String qrHash = sha256Hex(plainQr);
-        String manualCode = generateManualCode();
-        Instant nowUtc = Instant.now();
+        String locSource = (req.locationSource() == null || req.locationSource().isBlank())
+                ? "BROWSER_GPS" : req.locationSource().trim();
+
+        boolean startNow = !window.startDt().isAfter(nowIst);
+        String initialStatus = startNow ? "LIVE" : "SCHEDULED";
+        Instant nowUtc = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+
+        String qrHash;
+        String plainQr;
+        String manualCode;
+        Timestamp qrIssuedAt;
+        Timestamp qrExpiresAt;
+        if (startNow) {
+            plainQr = generateQrToken();
+            qrHash = sha256Hex(plainQr);
+            manualCode = generateManualCode();
+            qrIssuedAt = Timestamp.from(nowUtc);
+            qrExpiresAt = Timestamp.from(nowUtc.plusSeconds(QR_ROTATION_INTERVAL_SECONDS));
+        } else {
+            // Do not activate QR or manual code before the scheduled start time.
+            qrHash = sha256Hex("SCHEDULED_INACTIVE:" + sessionId);
+            plainQr = null;
+            manualCode = null;
+            qrIssuedAt = null;
+            qrExpiresAt = null;
+        }
 
         long id = repo.insertSession(
                 sessionId, subjectId, subCode, subName, actor.userId(),
-                sessionDate, startTime, endTime, "CREATED",
+                normDate, normStart, normEnd, initialStatus,
                 req.latitude(), req.longitude(), req.locationAccuracyMeters(),
-                req.locationSource() == null ? "BROWSER_GPS" : req.locationSource().trim(),
-                req.locationTimestamp(), radius, qrHash, plainQr, manualCode,
-                Timestamp.from(nowUtc), Timestamp.from(nowUtc.plusSeconds(qrValiditySec))
+                locSource, req.locationTimestamp(), radius, qrHash, plainQr, manualCode,
+                qrIssuedAt, qrExpiresAt
         );
 
-        audit.record(actor, "SESSION_CREATED", "ATTENDANCE_SESSION", sessionId,
-                "Created attendance session for subject '" + subCode + "' (" + sessionDate + " " + startTime + "-" + endTime + ").");
+        audit.record(actor, startNow ? "SESSION_CREATED_LIVE" : "SESSION_SCHEDULED", "ATTENDANCE_SESSION", sessionId,
+                (startNow ? "Created live" : "Scheduled future") + " attendance session for subject '" + subCode +
+                        "' (" + normDate + " " + normStart + "-" + normEnd + " IST, loc=" + locSource + ").");
         return getSession(actor, String.valueOf(id));
     }
 
@@ -279,12 +318,15 @@ public class FacultyService {
         reconcileExpiredSessionsForFaculty(actor.userId());
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         String status = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
-        if (!"CREATED".equals(status) && !"LIVE".equals(status) && !"ACTIVE".equals(status)) {
-            throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_EDITABLE", "Closed, expired, or cancelled sessions cannot be edited.");
+        if (!"SCHEDULED".equals(status) && !"CREATED".equals(status) && !"LIVE".equals(status) && !"ACTIVE".equals(status)) {
+            throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_EDITABLE", "Closed, expired, missed, or cancelled sessions cannot be edited.");
         }
         long id = ((Number) s.get("id")).longValue();
-        String date = FacultyRepository.str(s.get("session_date"), "");
-        String start = FacultyRepository.str(s.get("start_time"), "");
+        boolean isLive = "LIVE".equals(status) || "ACTIVE".equals(status);
+        String origDate = FacultyRepository.str(s.get("session_date"), "");
+        String origStart = FacultyRepository.str(s.get("start_time"), "");
+        String date = (!isLive && req.sessionDate() != null && !req.sessionDate().isBlank()) ? req.sessionDate().trim() : origDate;
+        String start = (!isLive && req.startTime() != null && !req.startTime().isBlank()) ? req.startTime().trim() : origStart;
         String end = FacultyRepository.str(s.get("end_time"), "");
         if (req.endTime() != null && !req.endTime().isBlank()) {
             end = req.endTime().trim();
@@ -292,17 +334,51 @@ public class FacultyService {
             if (req.durationMinutes() < 5 || req.durationMinutes() > 240) {
                 throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_DURATION", "Session duration must be between 5 and 240 minutes.");
             }
-            end = LocalTime.parse(start.substring(0, 5)).plusMinutes(req.durationMinutes()).format(TIME_FMT);
+            end = parseLocalTime(start).plusMinutes(req.durationMinutes()).format(TIME_FMT);
         }
-        validateSessionTimeRange(date, start, end);
+        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ScheduleWindow window = validateSessionSchedule(date, start, end, nowIst);
+
+        String subjectId = FacultyRepository.str(s.get("subject_id"), "");
+        Map<String, Object> subject = repo.findSubjectByIdentifier(subjectId)
+                .orElseThrow(() -> new CloudApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Subject not found."));
+        checkNoOverlappingSession(actor.userId(), subject, window.startDt(), window.endDt(), id);
+
         double radius = req.allowedRadiusMeters() != null ? req.allowedRadiusMeters()
                 : (s.get("allowed_radius_meters") instanceof Number n ? n.doubleValue() : 50.0);
         if (radius < 10 || radius > 500) {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_RADIUS", "Allowed geofence radius must be between 10 and 500 meters.");
         }
-        repo.updateSessionEditableFields(id, end, radius);
+
+        Double newLat = null, newLon = null, newAcc = null;
+        String newSource = null;
+        Long newLocTs = null;
+        if (!isLive && (req.latitude() != null || req.longitude() != null)) {
+            if (req.latitude() == null || req.longitude() == null || !Double.isFinite(req.latitude()) || !Double.isFinite(req.longitude())
+                    || req.latitude() < -90 || req.latitude() > 90 || req.longitude() < -180 || req.longitude() > 180) {
+                throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_LOCATION", "Valid classroom latitude and longitude are required.");
+            }
+            if (req.locationAccuracyMeters() != null && (req.locationAccuracyMeters() < 0 || req.locationAccuracyMeters() > 200)) {
+                throw new CloudApiException(HttpStatus.BAD_REQUEST, "POOR_LOCATION_ACCURACY", "Classroom GPS accuracy must be <= 200 meters.");
+            }
+            newLat = req.latitude();
+            newLon = req.longitude();
+            newAcc = req.locationAccuracyMeters();
+            newSource = (req.locationSource() == null || req.locationSource().isBlank()) ? "MANUAL_MAP" : req.locationSource().trim();
+            newLocTs = req.locationTimestamp();
+        }
+
+        repo.updateSessionEditableFieldsFull(id, window.date(), window.startTime(), window.endTime(), radius,
+                newLat, newLon, newAcc, newSource, newLocTs);
+
+        if ("SCHEDULED".equals(status) && !window.startDt().isAfter(nowIst)) {
+            int started = repo.updateSessionStatusConditional(id, "LIVE", List.of("SCHEDULED"));
+            if (started > 0) {
+                rotateCredentialsNow(id);
+            }
+        }
         audit.record(actor, "SESSION_UPDATED", "ATTENDANCE_SESSION", String.valueOf(s.get("session_id")),
-                "Updated session endTime=" + end + ", radius=" + radius + "m.");
+                "Updated session " + window.date() + " " + window.startTime() + "-" + window.endTime() + " IST, radius=" + radius + "m.");
         return getSession(actor, String.valueOf(id));
     }
 
@@ -316,10 +392,17 @@ public class FacultyService {
             maybeRotateQrIfExpired(s);
             return getSession(actor, String.valueOf(id));
         }
-        if (!"CREATED".equals(status)) {
-            throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Only CREATED sessions can be started.");
+        if ("SCHEDULED".equals(status)) {
+            ZonedDateTime startDt = parseSessionDateTime(s, "start_time");
+            if (startDt != null && startDt.isAfter(ZonedDateTime.now(IST))) {
+                throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_STARTED",
+                        "Scheduled sessions activate automatically at their scheduled start time. Edit the start time to launch earlier.");
+            }
         }
-        int updated = repo.updateSessionStatusConditional(id, "LIVE", List.of("CREATED"));
+        if (!"CREATED".equals(status) && !"SCHEDULED".equals(status)) {
+            throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Only CREATED or due SCHEDULED sessions can be started.");
+        }
+        int updated = repo.updateSessionStatusConditional(id, "LIVE", List.of("CREATED", "SCHEDULED"));
         if (updated == 0) {
             throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Session state changed concurrently.");
         }
@@ -347,12 +430,20 @@ public class FacultyService {
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         long id = ((Number) s.get("id")).longValue();
         String sessionId = String.valueOf(s.get("session_id"));
+        String currentStatus = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
+        if ("SCHEDULED".equals(currentStatus)) {
+            throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_LIVE",
+                    "Scheduled sessions have not started yet. Cancel the session instead of closing it.");
+        }
+        if ("CANCELLED".equals(currentStatus)) {
+            throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Cancelled sessions cannot be closed.");
+        }
         int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("CREATED", "LIVE", "ACTIVE"));
         if (closed > 0) {
             audit.record(actor, "SESSION_CLOSED", "ATTENDANCE_SESSION", sessionId,
                     "Closed attendance session and invalidated QR/manual codes.");
         }
-        int markedAbsent = markAbsentIdempotently(s);
+        int markedAbsent = "MISSED_REVIEW".equals(currentStatus) ? 0 : markAbsentIdempotently(s);
         Map<String, Object> res = getSession(actor, String.valueOf(id));
         res.put("newlyMarkedAbsentCount", markedAbsent);
         return res;
@@ -363,29 +454,84 @@ public class FacultyService {
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         long id = ((Number) s.get("id")).longValue();
         String sessionId = String.valueOf(s.get("session_id"));
-        int cancelled = repo.updateSessionStatusConditional(id, "CANCELLED", List.of("CREATED", "LIVE", "ACTIVE"));
+        int cancelled = repo.updateSessionStatusConditional(id, "CANCELLED", List.of("CREATED", "SCHEDULED", "LIVE", "ACTIVE"));
         if (cancelled == 0) {
-            throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Only open sessions can be cancelled.");
+            throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Only open or scheduled sessions can be cancelled.");
         }
         audit.record(actor, "SESSION_CANCELLED", "ATTENDANCE_SESSION", sessionId,
                 "Cancelled attendance session without marking students absent.");
         return getSession(actor, String.valueOf(id));
     }
 
-    /** Sleep/restart-safe database-backed expiration sweep for a faculty owner. */
+    /** Authoritative lifecycle sweep for all open/scheduled sessions across all faculty. */
+    public int reconcileAllOpenSessions() {
+        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        int absentMarked = 0;
+        for (Map<String, Object> row : repo.findAllOpenSessionsForReconciliation()) {
+            absentMarked += reconcileSingleSession(row, nowIst);
+        }
+        return absentMarked;
+    }
+
+    /** Sleep/restart-safe database-backed lifecycle sweep for a faculty owner. */
     public int reconcileExpiredSessionsForFaculty(long facultyUserId) {
         ZonedDateTime nowIst = ZonedDateTime.now(IST);
         int absentMarked = 0;
         for (Map<String, Object> active : repo.findActiveSessionsForFaculty(facultyUserId)) {
-            if (isSessionExpired(active, nowIst)) {
-                long id = ((Number) active.get("id")).longValue();
-                int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("CREATED", "LIVE", "ACTIVE"));
+            absentMarked += reconcileSingleSession(active, nowIst);
+        }
+        return absentMarked;
+    }
+
+    private int reconcileSingleSession(Map<String, Object> row, ZonedDateTime nowIst) {
+        long id = ((Number) row.get("id")).longValue();
+        String sessionId = FacultyRepository.str(row.get("session_id"), "");
+        String status = FacultyRepository.str(row.get("status"), "").toUpperCase(Locale.ROOT);
+        Long ownerId = row.get("faculty_user_id") instanceof Number n ? n.longValue() : null;
+        ZonedDateTime startDt = parseSessionDateTime(row, "start_time");
+        ZonedDateTime endDt = parseSessionDateTime(row, "end_time");
+
+        if ("SCHEDULED".equals(status)) {
+            if (endDt != null && !nowIst.isBefore(endDt)) {
+                // Entire window elapsed while backend was offline — flag for review without auto-absent!
+                int flagged = repo.updateSessionStatusConditional(id, "MISSED_REVIEW", List.of("SCHEDULED"));
+                if (flagged > 0) {
+                    audit.record(null, "SESSION_MISSED_FOR_REVIEW", "ATTENDANCE_SESSION", sessionId,
+                            "Scheduled session window elapsed before activation (no students marked absent; review required).");
+                }
+                return 0;
+            }
+            if (startDt != null && !nowIst.isBefore(startDt)) {
+                int started = repo.updateSessionStatusConditional(id, "LIVE", List.of("SCHEDULED"));
+                if (started > 0) {
+                    rotateCredentialsNow(id);
+                    audit.record(null, "SESSION_AUTO_STARTED", "ATTENDANCE_SESSION", sessionId,
+                            "Automatically activated scheduled session at start time (owner userId=" + ownerId + ").");
+                }
+                return 0;
+            }
+            return 0;
+        }
+
+        if (endDt != null && !nowIst.isBefore(endDt)) {
+            if ("CREATED".equals(status)) {
+                // Legacy CREATED sessions are NEVER auto-activated to LIVE; close cleanly if expired.
+                int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("CREATED"));
                 if (closed > 0) {
-                    absentMarked += markAbsentIdempotently(active);
+                    return markAbsentIdempotently(row);
+                }
+                return 0;
+            }
+            if ("LIVE".equals(status) || "ACTIVE".equals(status)) {
+                int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("LIVE", "ACTIVE"));
+                if (closed > 0) {
+                    audit.record(null, "SESSION_AUTO_CLOSED", "ATTENDANCE_SESSION", sessionId,
+                            "Automatically closed session at scheduled end time.");
+                    return markAbsentIdempotently(row);
                 }
             }
         }
-        return absentMarked;
+        return 0;
     }
 
     /** Idempotent absent marking — NEVER overwrites existing decisions or newly enrolled students. */
@@ -395,7 +541,7 @@ public class FacultyService {
         Optional<Map<String, Object>> subOpt = repo.findSubjectByIdentifier(subjectId);
         if (subOpt.isEmpty()) return 0;
 
-        Timestamp sessionCreatedAt = sessionRow.get("created_at") instanceof Timestamp ts ? ts : null;
+        Instant sessionCreatedAt = TimeUtils.toUtcInstant(sessionRow.get("created_at"));
         List<Map<String, Object>> eligible = resolveEligibleStudents(subOpt.get(), true, sessionCreatedAt);
         if (eligible.isEmpty()) return 0;
 
@@ -422,7 +568,8 @@ public class FacultyService {
         Map<String, Object> s = opt.get();
         String status = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
         if (!"LIVE".equals(status) && !"ACTIVE".equals(status)) return false;
-        if (isSessionExpired(s, ZonedDateTime.now(IST))) return false;
+        ZonedDateTime nowIst = currentIst();
+        if (isSessionNotStarted(s, nowIst) || isSessionExpired(s, nowIst)) return false;
         if (isQrExpired(s)) return false;
         String storedHash = FacultyRepository.str(s.get("qr_token_hash"), "");
         return !storedHash.isEmpty() && MessageDigest.isEqual(
@@ -442,7 +589,8 @@ public class FacultyService {
         Map<String, Object> s = opt.get();
         String status = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
         if (!"LIVE".equals(status) && !"ACTIVE".equals(status)) return false;
-        if (isSessionExpired(s, ZonedDateTime.now(IST)) || isQrExpired(s)) return false;
+        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        if (isSessionNotStarted(s, nowIst) || isSessionExpired(s, nowIst) || isQrExpired(s)) return false;
         String stored = FacultyRepository.str(s.get("attendance_code"), "");
         boolean match = !stored.isEmpty() && MessageDigest.isEqual(
                 stored.getBytes(StandardCharsets.UTF_8),
@@ -516,7 +664,10 @@ public class FacultyService {
     public List<Map<String, Object>> getReports(CloudUserPrincipal actor) {
         reconcileExpiredSessionsForFaculty(actor.userId());
         List<Map<String, Object>> sessions = repo.findSessionsByFaculty(actor.userId()).stream()
-                .filter(s -> !"CANCELLED".equalsIgnoreCase(FacultyRepository.str(s.get("status"), "")))
+                .filter(s -> {
+                    String st = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
+                    return !"CANCELLED".equals(st) && !"SCHEDULED".equals(st) && !"MISSED_REVIEW".equals(st);
+                })
                 .toList();
         if (sessions.isEmpty()) return List.of();
         List<String> sids = sessions.stream().map(s -> String.valueOf(s.get("session_id"))).toList();
@@ -608,7 +759,10 @@ public class FacultyService {
         List<Map<String, Object>> subjects = repo.findSubjectsByFaculty(actor.userId(), null, null, null, null);
         List<Map<String, Object>> allSessions = repo.findSessionsByFaculty(actor.userId());
         List<Map<String, Object>> validSessions = allSessions.stream()
-                .filter(s -> !"CANCELLED".equalsIgnoreCase(FacultyRepository.str(s.get("status"), "")))
+                .filter(s -> {
+                    String st = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
+                    return !"CANCELLED".equals(st) && !"SCHEDULED".equals(st) && !"MISSED_REVIEW".equals(st);
+                })
                 .toList();
         long activeCount = validSessions.stream()
                 .filter(s -> Set.of("LIVE", "ACTIVE").contains(FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT)))
@@ -740,13 +894,14 @@ public class FacultyService {
         return s;
     }
 
-    private List<Map<String, Object>> resolveEligibleStudents(Map<String, Object> subject, boolean activeOnly, Timestamp sessionCreatedAtCutoff) {
+    private List<Map<String, Object>> resolveEligibleStudents(Map<String, Object> subject, boolean activeOnly, Instant sessionCreatedAtCutoff) {
         String subjectId = FacultyRepository.str(subject.get("subject_id"), "");
         List<Map<String, Object>> explicit = repo.findExplicitAssignments(subjectId);
         if (!explicit.isEmpty()) {
             List<Long> ids = new ArrayList<>();
             for (Map<String, Object> a : explicit) {
-                if (sessionCreatedAtCutoff != null && a.get("assigned_at") instanceof Timestamp ats && ats.after(sessionCreatedAtCutoff)) {
+                Instant assignedAt = TimeUtils.toUtcInstant(a.get("assigned_at"));
+                if (sessionCreatedAtCutoff != null && assignedAt != null && assignedAt.isAfter(sessionCreatedAtCutoff)) {
                     continue; // Do not retroactively mark newly enrolled students absent
                 }
                 if (a.get("student_user_id") instanceof Number n) ids.add(n.longValue());
@@ -761,53 +916,115 @@ public class FacultyService {
     }
 
     private void rotateCredentialsNow(long id) {
-        int validitySec = parseQrValidity(repo.findSettingsMap());
         String qr = generateQrToken();
-        Instant now = Instant.now();
-        repo.rotateSessionCredentials(id, sha256Hex(qr), qr, generateManualCode(), Timestamp.from(now), Timestamp.from(now.plusSeconds(validitySec)));
+        Instant now = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+        repo.rotateSessionCredentials(
+                id,
+                sha256Hex(qr),
+                qr,
+                generateManualCode(),
+                Timestamp.from(now),
+                Timestamp.from(now.plusSeconds(QR_ROTATION_INTERVAL_SECONDS))
+        );
     }
 
     private void maybeRotateQrIfExpired(Map<String, Object> s) {
-        if (isQrExpired(s)) {
-            rotateCredentialsNow(((Number) s.get("id")).longValue());
+        if (isQrExpired(s) || FacultyRepository.str(s.get("plaintext_qr_token"), "").isEmpty()) {
+            long id = ((Number) s.get("id")).longValue();
+            String qr = generateQrToken();
+            Instant now = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+            repo.rotateSessionQrIfExpired(
+                    id,
+                    sha256Hex(qr),
+                    qr,
+                    Timestamp.from(now),
+                    Timestamp.from(now.plusSeconds(QR_ROTATION_INTERVAL_SECONDS)),
+                    Timestamp.from(now)
+            );
         }
     }
 
     private boolean isQrExpired(Map<String, Object> s) {
-        Object exp = s.get("qr_expires_at");
-        if (exp instanceof Timestamp ts) return ts.toInstant().isBefore(Instant.now());
-        return true;
+        Instant exp = TimeUtils.toUtcInstant(s.get("qr_expires_at"));
+        return exp == null || !currentInstant().isBefore(exp);
+    }
+
+    private ZonedDateTime parseSessionDateTime(Map<String, Object> s, String timeKey) {
+        try {
+            LocalDate d = LocalDate.parse(FacultyRepository.str(s.get("session_date"), ""));
+            LocalTime t = parseLocalTime(FacultyRepository.str(s.get(timeKey), ""));
+            return ZonedDateTime.of(d, t, IST);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private LocalTime parseLocalTime(String raw) {
+        String trimmed = raw == null ? "" : raw.trim();
+        return LocalTime.parse(trimmed.length() >= 5 ? trimmed.substring(0, 5) : trimmed);
+    }
+
+    private boolean isSessionNotStarted(Map<String, Object> s, ZonedDateTime nowIst) {
+        ZonedDateTime startDt = parseSessionDateTime(s, "start_time");
+        return startDt != null && startDt.isAfter(nowIst);
     }
 
     private boolean isSessionExpired(Map<String, Object> s, ZonedDateTime nowIst) {
-        try {
-            LocalDate d = LocalDate.parse(FacultyRepository.str(s.get("session_date"), ""));
-            String endRaw = FacultyRepository.str(s.get("end_time"), "");
-            LocalTime t = LocalTime.parse(endRaw.length() >= 5 ? endRaw.substring(0, 5) : endRaw);
-            return nowIst.isAfter(ZonedDateTime.of(d, t, IST));
-        } catch (Exception ex) {
-            return false;
-        }
+        ZonedDateTime endDt = parseSessionDateTime(s, "end_time");
+        return endDt != null && !nowIst.isBefore(endDt);
     }
 
-    private void validateSessionTimeRange(String date, String start, String end) {
+    private record ScheduleWindow(String date, String startTime, String endTime, ZonedDateTime startDt, ZonedDateTime endDt) {}
+
+    private ScheduleWindow validateSessionSchedule(String date, String start, String end, ZonedDateTime nowIst) {
         try {
-            LocalDate.parse(date);
-            LocalTime st = LocalTime.parse(start.length() >= 5 ? start.substring(0, 5) : start);
-            LocalTime en = LocalTime.parse(end.length() >= 5 ? end.substring(0, 5) : end);
+            LocalDate d = LocalDate.parse(date.trim());
+            LocalTime st = parseLocalTime(start);
+            LocalTime en = parseLocalTime(end);
             if (!en.isAfter(st)) {
-                throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE", "End time must be after start time.");
+                throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE", "End time must be later than start time.");
             }
+            ZonedDateTime startDt = ZonedDateTime.of(d, st, IST);
+            ZonedDateTime endDt = ZonedDateTime.of(d, en, IST);
+            if (!endDt.isAfter(nowIst)) {
+                throw new CloudApiException(HttpStatus.BAD_REQUEST, "EXPIRED_SESSION_TIME",
+                        "Cannot schedule or save an attendance session that has already ended (IST).");
+            }
+            return new ScheduleWindow(d.format(DATE_FMT), st.format(TIME_FMT), en.format(TIME_FMT), startDt, endDt);
         } catch (CloudApiException e) {
             throw e;
         } catch (Exception ex) {
-            throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_DATETIME", "Use YYYY-MM-DD date and HH:mm time formats.");
+            throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_DATETIME", "Use YYYY-MM-DD date and HH:mm time formats (IST).");
         }
     }
 
-    private int parseQrValidity(Map<String, String> settings) {
-        int val = (int) parseDouble(settings.get("qrCodeValiditySeconds"), 30);
-        return Math.max(10, Math.min(val, 300));
+    private void checkNoOverlappingSession(long facultyUserId, Map<String, Object> targetSubject,
+                                           ZonedDateTime newStart, ZonedDateTime newEnd, Long excludeId) {
+        String targetSubId = FacultyRepository.str(targetSubject.get("subject_id"), "");
+        String targetDept = FacultyRepository.str(targetSubject.get("department"), "");
+        String targetSem = FacultyRepository.str(targetSubject.get("semester"), "");
+        String targetSec = FacultyRepository.str(targetSubject.get("section"), "");
+
+        for (Map<String, Object> other : repo.findOverlappingCandidatesForFaculty(facultyUserId, excludeId)) {
+            ZonedDateTime otherStart = parseSessionDateTime(other, "start_time");
+            ZonedDateTime otherEnd = parseSessionDateTime(other, "end_time");
+            if (otherStart == null || otherEnd == null) continue;
+            boolean overlaps = newStart.isBefore(otherEnd) && newEnd.isAfter(otherStart);
+            if (!overlaps) continue;
+
+            String otherSubId = FacultyRepository.str(other.get("subject_id"), "");
+            boolean sameSubject = targetSubId.equalsIgnoreCase(otherSubId);
+            boolean sameCohort = !targetDept.isEmpty() && !targetSem.isEmpty() && !targetSec.isEmpty()
+                    && targetDept.equalsIgnoreCase(FacultyRepository.str(other.get("department"), ""))
+                    && targetSem.equalsIgnoreCase(FacultyRepository.str(other.get("semester"), ""))
+                    && targetSec.equalsIgnoreCase(FacultyRepository.str(other.get("section"), ""));
+            if (sameSubject || sameCohort) {
+                throw new CloudApiException(HttpStatus.CONFLICT, "ACTIVE_SESSION_EXISTS",
+                        "An overlapping session already exists for " + FacultyRepository.str(other.get("subject_code"), otherSubId) +
+                                " on " + FacultyRepository.str(other.get("session_date"), "") +
+                                " (" + FacultyRepository.str(other.get("start_time"), "") + "-" + FacultyRepository.str(other.get("end_time"), "") + " IST).");
+            }
+        }
     }
 
     private double parseDouble(String raw, double fallback) {
@@ -886,13 +1103,20 @@ public class FacultyService {
     }
 
     private Map<String, Object> mapSessionForOwner(Map<String, Object> s, List<Map<String, Object>> recs, boolean includeSecretsIfOpen, String ownerName) {
-        String st = FacultyRepository.str(s.get("status"), "CREATED").toUpperCase(Locale.ROOT);
-        boolean open = "CREATED".equals(st) || "LIVE".equals(st) || "ACTIVE".equals(st);
+        String st = FacultyRepository.str(s.get("status"), "SCHEDULED").toUpperCase(Locale.ROOT);
+        boolean live = "LIVE".equals(st) || "ACTIVE".equals(st);
         long present = countByStatus(recs, "PRESENT");
         long absent = countByStatus(recs, "ABSENT");
         long pending = countByStatus(recs, "PENDING");
         long rejected = countByStatus(recs, "REJECTED");
         long suspicious = countByStatus(recs, "SUSPICIOUS");
+
+        ZonedDateTime nowIst = currentIst();
+        Instant nowUtc = currentInstant();
+        ZonedDateTime startDt = parseSessionDateTime(s, "start_time");
+        ZonedDateTime endDt = parseSessionDateTime(s, "end_time");
+        long remainingSeconds = endDt != null ? Math.max(0L, Duration.between(nowIst, endDt).getSeconds()) : 0L;
+        long secondsUntilStart = startDt != null ? Math.max(0L, Duration.between(nowIst, startDt).getSeconds()) : 0L;
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", String.valueOf(s.get("id")));
@@ -907,8 +1131,19 @@ public class FacultyService {
         m.put("sessionDate", s.get("session_date"));
         m.put("startTime", s.get("start_time"));
         m.put("endTime", s.get("end_time"));
+        m.put("startAt", startDt != null ? startDt.toOffsetDateTime().toString() : null);
+        m.put("endAt", endDt != null ? endDt.toOffsetDateTime().toString() : null);
+        m.put("serverNow", nowUtc.toString());
+        m.put("remainingSeconds", remainingSeconds);
+        m.put("secondsUntilStart", secondsUntilStart);
         m.put("status", st);
         m.put("allowedRadiusMeters", s.get("allowed_radius_meters"));
+        m.put("locationSource", s.get("location_source"));
+        m.put("locationAccuracyMeters", s.get("location_accuracy_meters"));
+        if (includeSecretsIfOpen) {
+            m.put("latitude", s.get("latitude"));
+            m.put("longitude", s.get("longitude"));
+        }
         m.put("attendedCount", present);
         m.put("absentCount", absent);
         m.put("pendingCount", pending);
@@ -917,10 +1152,17 @@ public class FacultyService {
         m.put("totalStudents", recs.size());
         m.put("eligibleCountAvailable", true);
         m.put("attendancePercentage", recs.isEmpty() ? 0.0 : round1(present * 100.0 / recs.size()));
-        if (includeSecretsIfOpen && open) {
+        if (includeSecretsIfOpen && live) {
+            Instant qrExp = TimeUtils.toUtcInstant(s.get("qr_expires_at"));
+            long qrRemainingSeconds = qrExp != null
+                    ? Math.max(0L, (long) Math.ceil(Duration.between(nowUtc, qrExp).toMillis() / 1000.0))
+                    : 0L;
             m.put("qrToken", s.get("plaintext_qr_token"));
             m.put("attendanceCode", s.get("attendance_code"));
+            m.put("qrIssuedAt", TimeUtils.toIsoUtc(s.get("qr_issued_at")));
             m.put("qrExpiresAt", TimeUtils.toIsoUtc(s.get("qr_expires_at")));
+            m.put("qrRotationIntervalSeconds", QR_ROTATION_INTERVAL_SECONDS);
+            m.put("qrRemainingSeconds", qrRemainingSeconds);
         }
         m.put("createdAt", TimeUtils.toIsoUtc(s.get("created_at")));
         return m;

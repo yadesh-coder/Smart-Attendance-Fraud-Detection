@@ -196,6 +196,7 @@ public class FacultyRepository {
     public List<Map<String, Object>> findSessionsByFaculty(long facultyUserId) {
         String sql = "SELECT s.id, s.session_id, s.subject_id, s.subject_code, s.subject_name, s.faculty_user_id, " +
                 "s.session_date, s.start_time, s.end_time, s.status, s.allowed_radius_meters, " +
+                "s.latitude, s.longitude, s.location_accuracy_meters, s.location_source, s.location_timestamp, " +
                 "s.plaintext_qr_token, s.attendance_code, s.qr_expires_at, s.created_at, s.updated_at, " +
                 "sub.department AS department, sub.semester AS semester, sub.section AS section " +
                 "FROM " + db("attendance_db") + ".attendance_sessions s " +
@@ -206,22 +207,47 @@ public class FacultyRepository {
     }
 
     public List<Map<String, Object>> findActiveSessionsForFaculty(long facultyUserId) {
-        String sql = "SELECT id, session_id, subject_id, session_date, start_time, end_time, status, created_at " +
+        String sql = "SELECT id, session_id, subject_id, subject_code, faculty_user_id, session_date, start_time, end_time, status, created_at " +
                 "FROM " + db("attendance_db") + ".attendance_sessions " +
-                "WHERE faculty_user_id = ? AND UPPER(status) IN ('CREATED','LIVE','ACTIVE')";
+                "WHERE faculty_user_id = ? AND UPPER(status) IN ('CREATED','SCHEDULED','LIVE','ACTIVE')";
         return ciList(jdbc.queryForList(sql, facultyUserId));
+    }
+
+    public List<Map<String, Object>> findAllOpenSessionsForReconciliation() {
+        String sql = "SELECT id, session_id, subject_id, subject_code, faculty_user_id, session_date, start_time, end_time, status, created_at " +
+                "FROM " + db("attendance_db") + ".attendance_sessions " +
+                "WHERE UPPER(status) IN ('CREATED','SCHEDULED','LIVE','ACTIVE')";
+        return ciList(jdbc.queryForList(sql));
+    }
+
+    public List<Map<String, Object>> findOverlappingCandidatesForFaculty(long facultyUserId, Long excludeId) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT s.id, s.session_id, s.subject_id, s.subject_code, s.session_date, s.start_time, s.end_time, s.status, " +
+                "sub.department AS department, sub.semester AS semester, sub.section AS section " +
+                "FROM " + db("attendance_db") + ".attendance_sessions s " +
+                "LEFT JOIN " + db("attendance_faculty_db") + ".subjects sub ON s.subject_id" + col() + " = sub.subject_id" + col() + " " +
+                "WHERE s.faculty_user_id = ? AND UPPER(s.status) IN ('CREATED','SCHEDULED','LIVE','ACTIVE')"
+        );
+        List<Object> params = new ArrayList<>();
+        params.add(facultyUserId);
+        if (excludeId != null) {
+            sql.append(" AND s.id <> ?");
+            params.add(excludeId);
+        }
+        return ciList(jdbc.queryForList(sql.toString(), params.toArray()));
     }
 
     public List<Map<String, Object>> findActiveSessionsForSubject(String subjectId) {
         String sql = "SELECT id, session_id, session_date, start_time, end_time, status " +
                 "FROM " + db("attendance_db") + ".attendance_sessions " +
-                "WHERE subject_id = ? AND UPPER(status) IN ('CREATED','LIVE','ACTIVE')";
+                "WHERE subject_id = ? AND UPPER(status) IN ('CREATED','SCHEDULED','LIVE','ACTIVE')";
         return ciList(jdbc.queryForList(sql, subjectId));
     }
 
     public Optional<Map<String, Object>> findSessionByIdentifier(String idOrSessionId) {
         String base = "SELECT s.id, s.session_id, s.subject_id, s.subject_code, s.subject_name, s.faculty_user_id, " +
                 "s.session_date, s.start_time, s.end_time, s.status, s.allowed_radius_meters, " +
+                "s.latitude, s.longitude, s.location_accuracy_meters, s.location_source, s.location_timestamp, " +
                 "s.qr_token_hash, s.plaintext_qr_token, s.attendance_code, s.qr_issued_at, s.qr_expires_at, s.created_at, s.updated_at, " +
                 "sub.department AS department, sub.semester AS semester, sub.section AS section " +
                 "FROM " + db("attendance_db") + ".attendance_sessions s " +
@@ -242,7 +268,10 @@ public class FacultyRepository {
         params.add(TimeUtils.nowUtcTimestamp());
         params.add(id);
         params.addAll(allowedFrom);
-        boolean clearCodes = "CLOSED".equalsIgnoreCase(newStatus) || "CANCELLED".equalsIgnoreCase(newStatus) || "EXPIRED".equalsIgnoreCase(newStatus);
+        boolean clearCodes = "CLOSED".equalsIgnoreCase(newStatus)
+                || "CANCELLED".equalsIgnoreCase(newStatus)
+                || "EXPIRED".equalsIgnoreCase(newStatus)
+                || "MISSED_REVIEW".equalsIgnoreCase(newStatus);
         String sql = "UPDATE " + db("attendance_db") + ".attendance_sessions SET status = ?, updated_at = ?" +
                 (clearCodes ? ", plaintext_qr_token = NULL, attendance_code = NULL, qr_expires_at = NULL" : "") +
                 " WHERE id = ? AND UPPER(status) IN (" + ph + ")";
@@ -256,12 +285,52 @@ public class FacultyRepository {
         );
     }
 
+    public void updateSessionEditableFieldsFull(
+            long id, String sessionDate, String startTime, String endTime, Double radius,
+            Double lat, Double lon, Double accuracy, String locationSource, Long locationTimestamp
+    ) {
+        if (lat != null && lon != null) {
+            jdbc.update(
+                    "UPDATE " + db("attendance_db") + ".attendance_sessions " +
+                    "SET session_date = ?, start_time = ?, end_time = ?, allowed_radius_meters = ?, " +
+                    "latitude = ?, longitude = ?, location_accuracy_meters = ?, location_source = ?, location_timestamp = ?, updated_at = ? " +
+                    "WHERE id = ?",
+                    sessionDate, startTime, endTime, radius, lat, lon, accuracy, locationSource, locationTimestamp,
+                    TimeUtils.nowUtcTimestamp(), id
+            );
+        } else {
+            jdbc.update(
+                    "UPDATE " + db("attendance_db") + ".attendance_sessions " +
+                    "SET session_date = ?, start_time = ?, end_time = ?, allowed_radius_meters = ?, updated_at = ? " +
+                    "WHERE id = ?",
+                    sessionDate, startTime, endTime, radius, TimeUtils.nowUtcTimestamp(), id
+            );
+        }
+    }
+
     public void rotateSessionCredentials(long id, String qrHash, String plainQr, String manualCode, Timestamp issuedAt, Timestamp expiresAt) {
         jdbc.update(
                 "UPDATE " + db("attendance_db") + ".attendance_sessions " +
                 "SET qr_token_hash = ?, plaintext_qr_token = ?, attendance_code = ?, qr_issued_at = ?, qr_expires_at = ?, updated_at = ? " +
                 "WHERE id = ?",
                 qrHash, plainQr, manualCode, issuedAt, expiresAt, TimeUtils.nowUtcTimestamp(), id
+        );
+    }
+
+    /**
+     * Atomically rotates ONLY the QR token when the session is LIVE/ACTIVE and its current
+     * QR is missing or expired. Prevents concurrent polling races from invalidating a newly
+     * issued token and preserves the existing 6-digit manual code unchanged.
+     */
+    public int rotateSessionQrIfExpired(
+            long id, String qrHash, String plainQr, Timestamp issuedAt, Timestamp expiresAt, Timestamp nowTs
+    ) {
+        return jdbc.update(
+                "UPDATE " + db("attendance_db") + ".attendance_sessions " +
+                "SET qr_token_hash = ?, plaintext_qr_token = ?, qr_issued_at = ?, qr_expires_at = ?, updated_at = ? " +
+                "WHERE id = ? AND UPPER(status) IN ('LIVE','ACTIVE') " +
+                "AND (qr_expires_at IS NULL OR qr_expires_at <= ? OR plaintext_qr_token IS NULL OR CHAR_LENGTH(TRIM(plaintext_qr_token)) = 0)",
+                qrHash, plainQr, issuedAt, expiresAt, nowTs, id, nowTs
         );
     }
 

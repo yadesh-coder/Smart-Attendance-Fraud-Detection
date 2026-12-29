@@ -1,5 +1,6 @@
 package com.smartattendance.cloud.location;
 
+import com.smartattendance.cloud.common.TimeUtils;
 import com.smartattendance.cloud.exception.CloudApiException;
 import com.smartattendance.cloud.faculty.FacultyService;
 import com.smartattendance.cloud.location.LocationDtos.LocationVerifyRequest;
@@ -13,7 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -293,11 +294,15 @@ public class LocationService implements LocationVerificationProvider {
             throw new CloudApiException(HttpStatus.FORBIDDEN, "STUDENT_INELIGIBLE", "Subject is inactive.");
         }
         List<Map<String, Object>> assignments = studentRepo.findActiveAssignmentsForSubject(subId);
-        Timestamp createdAt = session.get("created_at") instanceof Timestamp ts ? ts : null;
+        Instant createdAt = TimeUtils.toUtcInstant(session.get("created_at"));
         if (!assignments.isEmpty()) {
-            boolean ok = assignments.stream().anyMatch(a ->
-                    a.get("student_user_id") instanceof Number n && n.longValue() == studentUserId
-                            && !(createdAt != null && a.get("assigned_at") instanceof Timestamp ats && ats.after(createdAt)));
+            boolean ok = assignments.stream().anyMatch(a -> {
+                if (!(a.get("student_user_id") instanceof Number n) || n.longValue() != studentUserId) {
+                    return false;
+                }
+                Instant assignedAt = TimeUtils.toUtcInstant(a.get("assigned_at"));
+                return !(createdAt != null && assignedAt != null && assignedAt.isAfter(createdAt));
+            });
             if (!ok) {
                 throw new CloudApiException(HttpStatus.FORBIDDEN, "STUDENT_INELIGIBLE", "Not eligible for this attendance session.");
             }

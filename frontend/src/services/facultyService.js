@@ -263,27 +263,43 @@ export const facultyService = {
       return (list || []).map(s => ({
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
+        subjectId: s.subjectId || '',
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         facultyName: s.facultyName || '',
+        department: s.department || '',
+        semester: s.semester || '',
+        section: s.section || '',
         date: s.sessionDate || '',
         sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
         startAt: s.startAt || undefined,
         endAt: s.endAt || undefined,
+        serverNow: s.serverNow || undefined,
+        remainingSeconds: s.remainingSeconds ?? undefined,
+        secondsUntilStart: s.secondsUntilStart ?? undefined,
         allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
-        status: s.status || 'CREATED',
+        locationSource: s.locationSource || undefined,
+        locationAccuracyMeters: s.locationAccuracyMeters ?? undefined,
+        latitude: s.latitude ?? undefined,
+        longitude: s.longitude ?? undefined,
+        status: String(s.status || 'SCHEDULED').toUpperCase(),
         qrData: s.qrToken || '',
         qrToken: s.qrToken || '',
         attendanceCode: s.attendanceCode,
         attendedCount: s.attendedCount ?? 0,
+        absentCount: s.absentCount ?? 0,
         totalStudents: s.totalStudents ?? null,
         eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
+        qrIssuedAt: s.qrIssuedAt || undefined,
         qrExpiresAt: s.qrExpiresAt || undefined,
+        qrRotationIntervalSeconds: s.qrRotationIntervalSeconds ?? undefined,
+        qrRemainingSeconds: s.qrRemainingSeconds ?? undefined,
         createdAt: s.createdAt || '',
       }));
-    } catch {
+    } catch (err) {
+      if (options.throwOnError || err?.name === 'AbortError') throw err;
       return [];
     }
   },
@@ -295,24 +311,39 @@ export const facultyService = {
       return {
         id: String(s.id),
         sessionId: s.sessionId || String(s.id),
+        subjectId: s.subjectId || '',
         subjectCode: s.subjectCode || s.subjectId || '',
         subjectName: s.subjectName || s.subjectId || '',
         facultyName: s.facultyName || '',
+        department: s.department || '',
+        semester: s.semester || '',
+        section: s.section || '',
         date: s.sessionDate || '',
         sessionDate: s.sessionDate || '',
         startTime: s.startTime || '',
         endTime: s.endTime || '',
         startAt: s.startAt || undefined,
         endAt: s.endAt || undefined,
+        serverNow: s.serverNow || undefined,
+        remainingSeconds: s.remainingSeconds ?? undefined,
+        secondsUntilStart: s.secondsUntilStart ?? undefined,
         allowedRadiusMeters: s.allowedRadiusMeters ?? undefined,
-        status: s.status || 'CREATED',
+        locationSource: s.locationSource || undefined,
+        locationAccuracyMeters: s.locationAccuracyMeters ?? undefined,
+        latitude: s.latitude ?? undefined,
+        longitude: s.longitude ?? undefined,
+        status: String(s.status || 'SCHEDULED').toUpperCase(),
         qrData: s.qrToken || '',
         qrToken: s.qrToken || '',
         attendanceCode: s.attendanceCode,
         attendedCount: s.attendedCount ?? 0,
+        absentCount: s.absentCount ?? 0,
         totalStudents: s.totalStudents ?? null,
         eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
+        qrIssuedAt: s.qrIssuedAt || undefined,
         qrExpiresAt: s.qrExpiresAt || undefined,
+        qrRotationIntervalSeconds: s.qrRotationIntervalSeconds ?? undefined,
+        qrRemainingSeconds: s.qrRemainingSeconds ?? undefined,
         createdAt: s.createdAt || '',
       };
     } catch (err) {
@@ -394,7 +425,11 @@ export const facultyService = {
       qrData: s.qrToken || '',
       qrToken: s.qrToken || '',
       attendanceCode: s.attendanceCode,
+      qrIssuedAt: s.qrIssuedAt || undefined,
       qrExpiresAt: s.qrExpiresAt || undefined,
+      qrRotationIntervalSeconds: s.qrRotationIntervalSeconds ?? undefined,
+      qrRemainingSeconds: s.qrRemainingSeconds ?? undefined,
+      serverNow: s.serverNow || undefined,
       createdAt: s.createdAt || '',
     };
   },
@@ -420,7 +455,11 @@ export const facultyService = {
         attendedCount: s.attendedCount ?? 0,
         totalStudents: s.totalStudents ?? null,
         eligibleCountAvailable: s.eligibleCountAvailable ?? (s.totalStudents !== null && s.totalStudents !== undefined),
+        qrIssuedAt: s.qrIssuedAt || undefined,
         qrExpiresAt: s.qrExpiresAt || undefined,
+        qrRotationIntervalSeconds: s.qrRotationIntervalSeconds ?? undefined,
+        qrRemainingSeconds: s.qrRemainingSeconds ?? undefined,
+        serverNow: s.serverNow || undefined,
         createdAt: s.createdAt || '',
       };
     } catch {
@@ -432,6 +471,18 @@ export const facultyService = {
     const res = await apiClient.post(`/api/faculty/attendance/sessions/${sessionId}/close`);
     apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/attendance/reports', '/api/faculty/analytics']);
     return !!res;
+  },
+
+  async updateSession(sessionId, payload) {
+    const s = await apiClient.put(`/api/faculty/attendance/sessions/${sessionId}`, payload);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/analytics']);
+    return s;
+  },
+
+  async cancelSession(sessionId) {
+    const s = await apiClient.post(`/api/faculty/attendance/sessions/${sessionId}/cancel`);
+    apiClient.invalidateCache(['/api/faculty/attendance/sessions', '/api/faculty/attendance/reports', '/api/faculty/analytics']);
+    return s;
   },
 
   async getSessionAttendanceRecords(sessionId) {

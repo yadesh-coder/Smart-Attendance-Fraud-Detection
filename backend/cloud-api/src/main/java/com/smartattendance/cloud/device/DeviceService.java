@@ -43,7 +43,8 @@ public class DeviceService implements DeviceVerificationProvider {
 
     @Transactional
     public Map<String, Object> enrollDevice(CloudUserPrincipal actor, DeviceSignalRequest req) {
-        requireActiveStudentReady(actor);
+        Map<String, Object> student = requireActiveStudentReady(actor);
+        long studentProfileId = ((Number) student.get("id")).longValue();
         if (req == null || req.isMissingCoreSignals()) {
             logAttempt(null, null, actor.userId(), actor.email(), null, null,
                     req != null ? req.resolvedLabel() : null, "INVALID_REQUEST", "Incomplete device signal payload.");
@@ -93,14 +94,16 @@ public class DeviceService implements DeviceVerificationProvider {
             }
         }
 
+        String enrollmentStatus = repo.syncStudentEnrollmentStatus(studentProfileId, actor.email());
         logAttempt(req.attemptId(), req.sessionId(), actor.userId(), actor.email(),
                 hash, hash, label, "DEVICE_ENROLLED", "Device enrolled/confirmed successfully.");
-        log.info("Device enrollment completed for userId={}", actor.userId());
+        log.info("Device enrollment completed for userId={} enrollmentStatus={}", actor.userId(), enrollmentStatus);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "COMPLETED");
         out.put("enrolled", true);
         out.put("deviceLabel", label);
+        out.put("enrollmentStatus", enrollmentStatus);
         out.put("message", "Device enrolled successfully.");
         return out;
     }
@@ -160,10 +163,27 @@ public class DeviceService implements DeviceVerificationProvider {
         }
 
         if (constantTimeEquals(enrolledHash, submittedHash)) {
-            logAttempt(attemptId, sessionId, actor.userId(), actor.email(),
-                    submittedHash, enrolledHash, label, "DEVICE_RECOGNIZED", "Device fingerprint matched registered binding.");
+            boolean alreadyLoggedForAttempt = false;
+            if (attemptId != null && sessionId != null) {
+                Optional<Map<String, Object>> prevOpt = repo.findLatestVerificationForAttempt(actor.userId(), sessionId, attemptId);
+                if (prevOpt.isPresent()) {
+                    Map<String, Object> prev = prevOpt.get();
+                    String prevStatus = DeviceRepository.str(prev.get("status"), "").toUpperCase(Locale.ROOT);
+                    String prevSubmitted = DeviceRepository.str(prev.get("submitted_fingerprint_hash"), "");
+                    String prevEnrolled = DeviceRepository.str(prev.get("enrolled_fingerprint_hash"), "");
+                    alreadyLoggedForAttempt = "DEVICE_RECOGNIZED".equals(prevStatus)
+                            && constantTimeEquals(prevSubmitted, submittedHash)
+                            && constantTimeEquals(prevEnrolled, enrolledHash);
+                }
+            }
+            if (!alreadyLoggedForAttempt) {
+                logAttempt(attemptId, sessionId, actor.userId(), actor.email(),
+                        submittedHash, enrolledHash, label, "DEVICE_RECOGNIZED", "Device fingerprint matched registered binding.");
+                log.info("Device verification matched for userId={}", actor.userId());
+            } else {
+                log.debug("Suppressed duplicate DEVICE_RECOGNIZED log for already-verified attemptId={}", attemptId);
+            }
             syncAttemptStatus(attemptId, actor.userId(), sessionId, "DEVICE_RECOGNIZED");
-            log.info("Device verification matched for userId={}", actor.userId());
             return buildVerifyResponse("DEVICE_VALID", "DEVICE_RECOGNIZED", true, false,
                     "Device fingerprint verified successfully.");
         }
@@ -203,7 +223,7 @@ public class DeviceService implements DeviceVerificationProvider {
 
         logAttempt(null, null, studentUserId, studentEmail,
                 null, prevHash, null, "RESET_REQUIRED", "Admin reset: " + reason.trim());
-        repo.markStudentEnrollmentInProgressIfCompleted(studentProfileId);
+        String newEnrollmentStatus = repo.syncStudentEnrollmentStatus(studentProfileId, studentEmail);
         audit.record(admin, "DEVICE_RESET", "STUDENT", String.valueOf(studentProfileId),
                 "Reset device binding for student userId=" + studentUserId + ". Reason: " + reason.trim());
 
@@ -211,6 +231,7 @@ public class DeviceService implements DeviceVerificationProvider {
         out.put("studentId", studentProfileId);
         out.put("studentUserId", studentUserId);
         out.put("deviceEnrollmentStatus", "RESET_REQUIRED");
+        out.put("enrollmentStatus", newEnrollmentStatus);
         out.put("reason", reason.trim());
         out.put("message", "Device binding invalidated. Student must re-enroll their device before attendance.");
         return out;
@@ -249,7 +270,7 @@ public class DeviceService implements DeviceVerificationProvider {
 
     // ================= HELPERS =================
 
-    private void requireActiveStudentReady(CloudUserPrincipal actor) {
+    private Map<String, Object> requireActiveStudentReady(CloudUserPrincipal actor) {
         Map<String, Object> stu = studentRepo.findStudentByUserId(actor.userId())
                 .orElseThrow(() -> new CloudApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Student profile not found."));
         if (!"ACTIVE".equalsIgnoreCase(DeviceRepository.str(stu.get("status"), ""))) {
@@ -259,6 +280,7 @@ public class DeviceService implements DeviceVerificationProvider {
             throw new CloudApiException(HttpStatus.FORBIDDEN, "PASSWORD_CHANGE_REQUIRED",
                     "Complete mandatory password change first.");
         }
+        return stu;
     }
 
     private void syncAttemptStatus(String attemptId, long studentUserId, String sessionId, String status) {

@@ -139,6 +139,9 @@ export const studentService = {
   async changePassword(currentPassword, newPassword) {
     try {
       const res = await apiClient.put('/api/auth/password', { currentPassword, newPassword });
+      if (res?.accessToken) {
+        localStorage.setItem('smart_attendance_token', res.accessToken);
+      }
       return { success: true, message: res.message || 'Password updated successfully' };
     } catch (err) {
       return { success: false, message: err.message || 'Failed to change password' };

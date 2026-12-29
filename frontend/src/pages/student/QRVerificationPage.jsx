@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { CloudDemoRestrictionCard, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -8,6 +8,7 @@ import { VerificationStepper } from '../../components/student/VerificationSteppe
 import { CameraFrame } from '../../components/student/CameraFrame';
 import { useVerification } from '../../context/VerificationContext';
 import { verificationService } from '../../services/verificationService';
+import { releaseAllActiveSensors } from '../../utils/mediaCleanup';
 import { AlertCircle, Clock, User, BookOpen, RefreshCw, XCircle, CheckCircle, QrCode, KeyRound } from 'lucide-react';
 
 const QRVerificationPageInner = () => {
@@ -20,6 +21,27 @@ const QRVerificationPageInner = () => {
   const [errorMessage, setErrorMessage] = useState(null);
   const submittingRef = useRef(false);
 
+  useEffect(() => {
+    const endIso = activeSession?.endAt;
+    if (!endIso) return undefined;
+    const waitMs = new Date(endIso).getTime() - Date.now();
+    if (waitMs <= 0) {
+      releaseAllActiveSensors();
+      setScanState('EXPIRED');
+      setErrorMessage('Attendance session has closed or expired.');
+      return undefined;
+    }
+    if (waitMs > 24 * 60 * 60 * 1000) return undefined;
+    const t = setTimeout(() => {
+      releaseAllActiveSensors();
+      setScanState('EXPIRED');
+      setErrorMessage('Attendance session has closed or expired.');
+    }, waitMs);
+    return () => clearTimeout(t);
+  }, [activeSession?.endAt]);
+
+  useEffect(() => () => releaseAllActiveSensors(), []);
+
   const handleScanQR = async (scannedString) => {
     if (submittingRef.current || scanState === 'VALIDATING' || scanState === 'VERIFIED') return;
     submittingRef.current = true;
@@ -31,6 +53,7 @@ const QRVerificationPageInner = () => {
       const verResult = await verificationService.verifyQR(sessionId, scannedString);
 
       if (verResult.isValid) {
+        releaseAllActiveSensors();
         setScanState('VERIFIED');
         updateStepData({
           qrVerified: true,
@@ -211,6 +234,11 @@ const QRVerificationPageInner = () => {
             mode="qr"
             instructions="Scan the QR code displayed by your faculty."
             onCaptureOrScan={handleScanQR}
+            onCancel={() => {
+              releaseAllActiveSensors();
+              navigate('/student/live-sessions');
+            }}
+            disabled={scanState === 'EXPIRED' || scanState === 'VERIFIED'}
             isProcessing={scanState === 'VALIDATING'}
             statusText={
               scanState === 'VALIDATING'

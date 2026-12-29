@@ -175,7 +175,7 @@ public class StudentRepository {
                 "COALESCE(f.full_name, 'Assigned Faculty') AS faculty_name " +
                 "FROM " + db("attendance_db") + ".attendance_sessions s " +
                 "LEFT JOIN " + db("attendance_faculty_db") + ".faculty f ON s.faculty_user_id = f.user_id " +
-                "WHERE UPPER(s.status) IN ('CREATED','LIVE','ACTIVE') " +
+                "WHERE UPPER(s.status) IN ('CREATED','SCHEDULED','LIVE','ACTIVE') " +
                 "ORDER BY s.session_date DESC, s.start_time DESC, s.id DESC";
         return ciList(jdbc.queryForList(sql));
     }

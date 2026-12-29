@@ -21,10 +21,17 @@ export const LiveSessions = () => {
   const abortControllerRef = useRef(null);
   const requestSeqRef = useRef(0);
 
-  const deduplicateSessions = (list) => {
+  const filterActiveAndDedup = (list) => {
+    const now = Date.now();
     const seen = new Set();
     const result = [];
     for (const s of list || []) {
+      const st = String(s.status || '').toUpperCase();
+      if (st !== 'LIVE' && st !== 'ACTIVE') continue;
+      if (s.endAt) {
+        const endEpoch = new Date(s.endAt).getTime();
+        if (!Number.isNaN(endEpoch) && endEpoch <= now) continue;
+      }
       const key = s.sessionId || s.id || `${s.subjectCode}_${s.date}_${s.startTime}_${s.endTime}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -57,7 +64,7 @@ export const LiveSessions = () => {
         signal: controller.signal,
       });
       if (!isMountedRef.current || controller.signal.aborted || reqId !== requestSeqRef.current) return;
-      setSessions(deduplicateSessions(data || []));
+      setSessions(filterActiveAndDedup(data || []));
     } catch (err) {
       if (err?.name === 'AbortError' || controller.signal.aborted || !isMountedRef.current || reqId !== requestSeqRef.current) {
         return;
@@ -105,7 +112,26 @@ export const LiveSessions = () => {
     };
   }, [fetchLiveSessions]);
 
+  // Immediately expire finished sessions at their exact endAt boundary without waiting for the next poll.
+  useEffect(() => {
+    if (!sessions || sessions.length === 0) return undefined;
+    let soonestMs = Infinity;
+    const now = Date.now();
+    for (const s of sessions) {
+      if (!s.endAt) continue;
+      const diff = new Date(s.endAt).getTime() - now;
+      if (diff > 0 && diff < soonestMs) soonestMs = diff;
+    }
+    if (!Number.isFinite(soonestMs) || soonestMs > 24 * 60 * 60 * 1000) return undefined;
+    const boundaryTimer = setTimeout(() => {
+      setSessions((prev) => prev.filter((s) => !s.endAt || new Date(s.endAt).getTime() > Date.now()));
+      fetchLiveSessions(false);
+    }, soonestMs + 300);
+    return () => clearTimeout(boundaryTimer);
+  }, [sessions, fetchLiveSessions]);
+
   const handleJoinSession = (session) => {
+    if (session?.alreadySubmitted) return;
     resetVerification();
     setActiveSession(session);
     navigate('/student/verification/qr');

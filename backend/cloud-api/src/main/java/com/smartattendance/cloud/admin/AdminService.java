@@ -5,6 +5,7 @@ import com.smartattendance.cloud.audit.AuditLogService;
 import com.smartattendance.cloud.common.PaginationUtils;
 import com.smartattendance.cloud.common.TimeUtils;
 import com.smartattendance.cloud.exception.CloudApiException;
+import com.smartattendance.cloud.faculty.FacultyService;
 import com.smartattendance.cloud.security.CloudUserPrincipal;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -578,11 +579,19 @@ public class AdminService {
                 out.put(key, Boolean.parseBoolean(val));
             } else if ("faceRecognitionThreshold".equals(key)) {
                 out.put(key, Double.parseDouble(val));
+            } else if ("qrCodeValiditySeconds".equals(key)) {
+                int stored = Integer.parseInt(val);
+                if (stored != FacultyService.QR_ROTATION_INTERVAL_SECONDS) {
+                    out.put("storedQrCodeValiditySeconds", stored);
+                }
+                out.put(key, FacultyService.QR_ROTATION_INTERVAL_SECONDS);
             } else {
                 out.put(key, Integer.parseInt(val));
             }
             if (row.get("version") instanceof Number n) maxVersion = Math.max(maxVersion, n.longValue());
         }
+        out.put("qrCodeValiditySeconds", FacultyService.QR_ROTATION_INTERVAL_SECONDS);
+        out.put("effectiveQrRotationSeconds", FacultyService.QR_ROTATION_INTERVAL_SECONDS);
         out.put("version", maxVersion);
         return out;
     }
@@ -712,8 +721,14 @@ public class AdminService {
                 }
                 case "qrCodeValiditySeconds" -> {
                     int n = Integer.parseInt(str);
-                    if (n < 10 || n > 300) throw new IllegalArgumentException();
-                    yield String.valueOf(n);
+                    if (n != FacultyService.QR_ROTATION_INTERVAL_SECONDS) {
+                        throw new CloudApiException(
+                                HttpStatus.BAD_REQUEST,
+                                "INVALID_SETTING_VALUE",
+                                "Dynamic QR rotation interval is fixed to the authoritative " + FacultyService.QR_ROTATION_INTERVAL_SECONDS + "-second backend policy."
+                        );
+                    }
+                    yield String.valueOf(FacultyService.QR_ROTATION_INTERVAL_SECONDS);
                 }
                 case "requireDeviceVerification", "allowProxyAppeal", "notifyOnCriticalFraud" -> {
                     if (!"true".equalsIgnoreCase(str) && !"false".equalsIgnoreCase(str)) throw new IllegalArgumentException();
@@ -721,6 +736,8 @@ public class AdminService {
                 }
                 default -> throw new IllegalArgumentException();
             };
+        } catch (CloudApiException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_SETTING_VALUE", "Invalid type or out-of-range value for " + key + ".");
         }

@@ -17,7 +17,9 @@ export const SystemSettings = () => {
   const [settings, setSettings] = useState({
     geoFencingRadiusMeters: 50,
     faceRecognitionThreshold: 0.82,
-    qrCodeValiditySeconds: 30,
+    qrCodeValiditySeconds: 60,
+    effectiveQrRotationSeconds: 60,
+    storedQrCodeValiditySeconds: null,
     requireDeviceVerification: true,
     allowProxyAppeal: true,
     notifyOnCriticalFraud: true,
@@ -37,7 +39,9 @@ export const SystemSettings = () => {
         setSettings({
           geoFencingRadiusMeters: data.geoFencingRadiusMeters ?? 50,
           faceRecognitionThreshold: data.faceRecognitionThreshold ?? 0.82,
-          qrCodeValiditySeconds: data.qrCodeValiditySeconds ?? 30,
+          qrCodeValiditySeconds: data.effectiveQrRotationSeconds ?? data.qrCodeValiditySeconds ?? 60,
+          effectiveQrRotationSeconds: data.effectiveQrRotationSeconds ?? 60,
+          storedQrCodeValiditySeconds: data.storedQrCodeValiditySeconds ?? null,
           requireDeviceVerification: data.requireDeviceVerification ?? true,
           allowProxyAppeal: data.allowProxyAppeal ?? true,
           notifyOnCriticalFraud: data.notifyOnCriticalFraud ?? true,
@@ -61,12 +65,18 @@ export const SystemSettings = () => {
     setSaving(true);
     setSaveError(null);
     try {
-      const updated = await adminService.updateSystemSettings(settings);
+      const { effectiveQrRotationSeconds, storedQrCodeValiditySeconds, ...savePayload } = settings;
+      const updated = await adminService.updateSystemSettings({
+        ...savePayload,
+        qrCodeValiditySeconds: effectiveQrRotationSeconds ?? 60,
+      });
       if (updated) {
         setSettings({
           geoFencingRadiusMeters: updated.geoFencingRadiusMeters,
           faceRecognitionThreshold: updated.faceRecognitionThreshold,
-          qrCodeValiditySeconds: updated.qrCodeValiditySeconds,
+          qrCodeValiditySeconds: updated.effectiveQrRotationSeconds ?? updated.qrCodeValiditySeconds ?? 60,
+          effectiveQrRotationSeconds: updated.effectiveQrRotationSeconds ?? 60,
+          storedQrCodeValiditySeconds: updated.storedQrCodeValiditySeconds ?? null,
           requireDeviceVerification: updated.requireDeviceVerification,
           allowProxyAppeal: updated.allowProxyAppeal,
           notifyOnCriticalFraud: updated.notifyOnCriticalFraud,
@@ -143,13 +153,17 @@ export const SystemSettings = () => {
             />
 
             <FormInput
-              label="Dynamic QR Refresh Interval (Seconds — Preference Only)"
+              label="Dynamic QR Refresh Interval (Seconds — Authoritative 60s)"
               type="number"
-              value={settings.qrCodeValiditySeconds}
-              onChange={(e) =>
-                setSettings({ ...settings, qrCodeValiditySeconds: Number(e.target.value) })
+              value={settings.effectiveQrRotationSeconds ?? settings.qrCodeValiditySeconds ?? 60}
+              disabled
+              readOnly
+              helperText={
+                settings.storedQrCodeValiditySeconds != null &&
+                settings.storedQrCodeValiditySeconds !== (settings.effectiveQrRotationSeconds ?? 60)
+                  ? `Authoritative backend rotation interval enforced for all live sessions (60s). Stored database preference is currently ${settings.storedQrCodeValiditySeconds}s pending synchronization.`
+                  : 'Authoritative backend rotation interval enforced for all live sessions (60s). Manual attendance codes remain valid until session close.'
               }
-              helperText="Persisted policy preference. Active sessions currently bind QR expiration to session duration to avoid unexpected session invalidation."
             />
 
             <FormInput

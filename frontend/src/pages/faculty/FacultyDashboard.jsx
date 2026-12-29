@@ -14,17 +14,18 @@ export const FacultyDashboard = () => {
   const [error, setError] = useState(null);
 
   const [activeSessions, setActiveSessions] = useState([]);
+  const [upcomingSessions, setUpcomingSessions] = useState([]);
   const [students, setStudents] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [fraudAlerts, setFraudAlerts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
 
-  const loadDashboard = async () => {
+  const loadDashboard = async (forceRefresh = false) => {
     setError(null);
     try {
       const [sessionsRes, studentsRes, subjectsRes, alertsRes, analyticsRes] =
         await Promise.allSettled([
-          facultyService.getFacultySessions(),
+          facultyService.getFacultySessions({ forceRefresh }),
           facultyService.getAssignedStudents(),
           facultyService.getFacultySubjects(),
           facultyService.getFacultyFraudAlerts(),
@@ -32,7 +33,9 @@ export const FacultyDashboard = () => {
         ]);
 
       if (sessionsRes.status === 'fulfilled') {
-        setActiveSessions((sessionsRes.value || []).filter((s) => s.status === 'LIVE'));
+        const all = sessionsRes.value || [];
+        setActiveSessions(all.filter((s) => s.status === 'LIVE' || s.status === 'ACTIVE'));
+        setUpcomingSessions(all.filter((s) => s.status === 'SCHEDULED' || s.status === 'CREATED'));
       }
       if (studentsRes.status === 'fulfilled') {
         setStudents(studentsRes.value || []);
@@ -63,11 +66,26 @@ export const FacultyDashboard = () => {
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
-    loadDashboard().finally(() => {
+    loadDashboard(true).finally(() => {
       if (!isMounted) return;
     });
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard(true);
+      }
+    }, 15000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard(true);
+      }
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       isMounted = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
@@ -196,12 +214,12 @@ export const FacultyDashboard = () => {
         </div>
 
         <div className="relative z-10">
-          {loading && !primaryLive ? (
+          {loading && !primaryLive && upcomingSessions.length === 0 ? (
             <div className="py-6 space-y-3">
               <div className="h-4 w-32 rounded bg-[#25282B] animate-pulse" />
               <div className="h-7 w-72 rounded bg-[#25282B] animate-pulse" />
             </div>
-          ) : activeSessions.length === 0 ? (
+          ) : activeSessions.length === 0 && upcomingSessions.length === 0 ? (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-2">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#858B92]">
@@ -209,10 +227,10 @@ export const FacultyDashboard = () => {
                   <span>No Active Session</span>
                 </div>
                 <h2 className="font-display text-xl font-bold text-[#F5F5F5]">
-                  Ready to start a live class
+                  Ready to start or schedule a class
                 </h2>
                 <p className="text-xs text-[#A1A1AA]">
-                  Create a session to generate a dynamic QR code and 6-digit manual code for your students.
+                  Launch a live session now or schedule in advance — scheduled sessions activate automatically at start time.
                 </p>
               </div>
               <Button
@@ -245,7 +263,7 @@ export const FacultyDashboard = () => {
                     <div className="flex flex-wrap items-center gap-4 text-xs text-[#A1A1AA]">
                       <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#F5F5F5]">
                         <Clock className="w-3.5 h-3.5 text-[#D4FF00]" />
-                        {session.startTime} – {session.endTime}
+                        {session.date} · {session.startTime} – {session.endTime} IST
                       </span>
                       <span className="tabular-nums">
                         Attended:{' '}
@@ -262,10 +280,45 @@ export const FacultyDashboard = () => {
                     variant="primary"
                     size="md"
                     icon={<QrCode className="w-4 h-4" />}
-                    onClick={() => navigate(`/faculty/sessions/${session.id}`)}
+                    onClick={() => navigate(`/faculty/sessions/${session.id}#qr`)}
                     className="shrink-0"
                   >
                     Open QR Screen
+                  </Button>
+                </div>
+              ))}
+              {upcomingSessions.map((session) => (
+                <div
+                  key={session.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-2 border-b border-[#25282B] last:border-b-0 last:pb-0"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs font-semibold text-[#60A5FA]">
+                        {session.subjectCode}
+                      </span>
+                      <StatusBadge status={session.status} />
+                    </div>
+                    <h2 className="font-display text-lg font-bold text-[#F5F5F5] truncate">
+                      {session.subjectName}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-[#A1A1AA]">
+                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#E4E4E7]">
+                        <Clock className="w-3.5 h-3.5 text-[#60A5FA]" />
+                        {session.date} · {session.startTime} – {session.endTime} IST
+                      </span>
+                      <span>
+                        {session.status === 'SCHEDULED' ? 'Starts automatically at scheduled time' : 'Legacy unstarted session'}
+                      </span>
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="md"
+                    onClick={() => navigate(`/faculty/sessions/${session.id}`)}
+                    className="shrink-0"
+                  >
+                    Manage Session
                   </Button>
                 </div>
               ))}

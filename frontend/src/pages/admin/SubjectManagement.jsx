@@ -86,14 +86,22 @@ export const SubjectManagement = () => {
   }, [search, deptFilter, semesterFilter]);
 
   const deptOptions = useMemo(() => {
-    const names = new Set();
+    const byCode = new Map();
     departments.forEach((d) => {
-      if (d.name) names.add(d.name);
+      const value = (d.code || d.name || '').trim();
+      if (!value) return;
+      const label = d.code && d.name && d.code !== d.name ? `${d.code} — ${d.name}` : value;
+      byCode.set(value.toUpperCase(), { label, value });
     });
     subjects.forEach((s) => {
-      if (s.department) names.add(s.department);
+      const value = (s.department || '').trim();
+      if (!value) return;
+      const key = value.toUpperCase();
+      if (!byCode.has(key)) {
+        byCode.set(key, { label: value, value });
+      }
     });
-    return Array.from(names).sort().map((d) => ({ label: d, value: d }));
+    return Array.from(byCode.values()).sort((a, b) => a.label.localeCompare(b.label));
   }, [departments, subjects]);
 
   const filteredData = useMemo(() => {
@@ -115,7 +123,7 @@ export const SubjectManagement = () => {
   const paginatedData = filteredData.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const openAddModal = () => {
-    setFormData(emptySubject(departments[0]?.name || ''));
+    setFormData(emptySubject(departments[0]?.code || departments[0]?.name || ''));
     setFormError(null);
     setAddOpen(true);
   };

@@ -266,10 +266,16 @@ class StudentIntegrationTest {
         mvc.perform(post("/api/student/enrollment/device").header("Authorization", "Bearer " + bob).contentType(MediaType.APPLICATION_JSON).content("{\"hash\":\"fake\"}")).andExpect(status().isForbidden());
         mvc.perform(get("/api/student/enrollment/face/stored-template").header("Authorization", "Bearer " + alice)).andExpect(status().isForbidden());
 
-        // Read-only face/device status never leak secrets
-        String fStat = mvc.perform(get("/api/student/face/status").header("Authorization", "Bearer " + alice)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        // Read-only face/device status never leak secrets and truthfully report ML availability & liveness
+        String fStat = mvc.perform(get("/api/student/face/status").header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.biometricProcessingAvailable").value(false))
+                .andExpect(jsonPath("$.mlServiceStatus").value("NOT_CONFIGURED"))
+                .andExpect(jsonPath("$.livenessSupported").value(false))
+                .andReturn().getResponse().getContentAsString();
         String dStat = mvc.perform(get("/api/student/device/status").header("Authorization", "Bearer " + alice)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertFalse(fStat.contains("0.04419417"));
+        assertFalse(fStat.contains("Phase 5G"));
         assertFalse(dStat.contains("SECRET_FP_HASH"));
 
         // Phase 5G.2 face processing remains fail-closed when ML_ENABLED=false; device & location enforce real validation

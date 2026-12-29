@@ -8,6 +8,7 @@ import { VerificationStepper } from '../../components/student/VerificationSteppe
 import { CameraFrame } from '../../components/student/CameraFrame';
 import { useVerification } from '../../context/VerificationContext';
 import { verificationService } from '../../services/verificationService';
+import { releaseAllActiveSensors } from '../../utils/mediaCleanup';
 import { BookOpen, User, Calendar, Clock, AlertCircle, ShieldAlert, RefreshCw } from 'lucide-react';
 
 const FaceVerificationPageInner = () => {
@@ -22,7 +23,25 @@ const FaceVerificationPageInner = () => {
     if (!stepData.qrVerified) {
       navigate('/student/verification/qr');
     }
+    return () => releaseAllActiveSensors();
   }, [stepData.qrVerified, navigate]);
+
+  useEffect(() => {
+    const endIso = activeSession?.endAt;
+    if (!endIso) return undefined;
+    const waitMs = new Date(endIso).getTime() - Date.now();
+    if (waitMs <= 0) {
+      releaseAllActiveSensors();
+      setError('Attendance session has closed or expired.');
+      return undefined;
+    }
+    if (waitMs > 24 * 60 * 60 * 1000) return undefined;
+    const t = setTimeout(() => {
+      releaseAllActiveSensors();
+      setError('Attendance session has closed or expired.');
+    }, waitMs);
+    return () => clearTimeout(t);
+  }, [activeSession?.endAt]);
 
   if (!activeSession) {
     return (
@@ -67,6 +86,7 @@ const FaceVerificationPageInner = () => {
       const result = await verificationService.verifyFace(data, targetSessionId, stepData.attemptId);
 
       if (result.status === 'VERIFIED' || result.isMatch) {
+        releaseAllActiveSensors();
         updateStepData({
           faceVerified: true,
           faceConfidence: result.confidenceScore || 0,
@@ -221,6 +241,10 @@ const FaceVerificationPageInner = () => {
           mode="face"
           instructions="Position your face inside the frame."
           onCaptureOrScan={handleCaptureFace}
+          onCancel={() => {
+            releaseAllActiveSensors();
+            navigate('/student/live-sessions');
+          }}
           isProcessing={isProcessing}
           statusText="Ensure adequate lighting and look straight into the lens"
         />

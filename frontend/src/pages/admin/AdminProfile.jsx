@@ -1,21 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { ChangePasswordModal } from '../../components/common/ChangePasswordModal';
 import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { FormInput } from '../../components/forms/FormInput';
-import { PasswordInput } from '../../components/forms/PasswordInput';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { adminService } from '../../services/adminService';
-import { Shield, Mail, Key, User, Save, Lock, ShieldAlert } from 'lucide-react';
+import { Shield, Save, Lock, ShieldAlert } from 'lucide-react';
 
 export const AdminProfile = () => {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
   const { addToast } = useToast();
+  const cloudDemo = isCloudDemoMode();
 
   const [profileData, setProfileData] = useState({
     name: user?.name || 'System Administrator',
@@ -23,15 +24,15 @@ export const AdminProfile = () => {
     phone: '+1 (555) 019-2834',
   });
 
-  const [passwordData, setPasswordData] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-  });
-
   const [profileSaving, setProfileSaving] = useState(false);
-  const [passwordSaving, setPasswordSaving] = useState(false);
-  const [passErrors, setPassErrors] = useState({});
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+
+  // Auto-open modal once if first-login password update is mandatory.
+  useEffect(() => {
+    if (user?.mustChangePassword && !cloudDemo) {
+      setPasswordModalOpen(true);
+    }
+  }, [user?.mustChangePassword, cloudDemo]);
 
   const handleProfileSave = async (e) => {
     e.preventDefault();
@@ -48,47 +49,15 @@ export const AdminProfile = () => {
     }
   };
 
-  const handlePasswordChange = async (e) => {
-    e.preventDefault();
-    const errs = {};
-
-    if (!passwordData.currentPassword) {
-      errs.currentPassword = 'Current password is required';
+  const handlePasswordSubmit = async (currentPassword, newPassword) => {
+    await adminService.changePassword(currentPassword, newPassword);
+    const wasForced = Boolean(user?.mustChangePassword);
+    updateUser({ mustChangePassword: false });
+    addToast('success', 'Password Changed', 'Administrator password updated successfully.');
+    if (wasForced) {
+      navigate('/admin/dashboard', { replace: true });
     }
-    if (!passwordData.newPassword) {
-      errs.newPassword = 'New password is required';
-    } else if (passwordData.newPassword.length < 8) {
-      errs.newPassword = 'New password must be at least 8 characters long';
-    }
-    if (passwordData.newPassword !== passwordData.confirmPassword) {
-      errs.confirmPassword = 'Passwords do not match';
-    }
-
-    setPassErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
-    setPasswordSaving(true);
-    try {
-      const ok = await adminService.changePassword(
-        passwordData.currentPassword,
-        passwordData.newPassword
-      );
-      if (ok) {
-        const wasForced = Boolean(user?.mustChangePassword);
-        updateUser({ mustChangePassword: false });
-        addToast('success', 'Password Changed', 'Administrator password updated successfully.');
-        setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
-        if (wasForced) {
-          navigate('/admin/dashboard', { replace: true });
-        }
-      } else {
-        addToast('error', 'Password Change Failed', 'Could not update password. Please verify your current password.');
-      }
-    } catch {
-      addToast('error', 'Password Change Failed', 'Could not update password. Please check your credentials.');
-    } finally {
-      setPasswordSaving(false);
-    }
+    return { success: true };
   };
 
   return (
@@ -99,19 +68,32 @@ export const AdminProfile = () => {
       />
 
       {user?.mustChangePassword && (
-        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-300 text-xs flex items-start space-x-3">
-          <ShieldAlert className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-          <div>
-            <p className="font-bold">First-Login Password Update Mandatory</p>
-            <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300/90">
-              For security reasons, you must change your initial administrator password before accessing the Admin Dashboard or managing accounts.
-            </p>
+        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-300 text-xs flex items-start justify-between gap-3">
+          <div className="flex items-start space-x-3">
+            <ShieldAlert className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div>
+              <p className="font-bold">First-Login Password Update Mandatory</p>
+              <p className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300/90">
+                For security reasons, you must change your initial administrator password before accessing the Admin Dashboard or managing accounts.
+              </p>
+            </div>
           </div>
+          {!cloudDemo && (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              icon={<Lock className="w-3.5 h-3.5" />}
+              onClick={() => setPasswordModalOpen(true)}
+              className="shrink-0"
+            >
+              Change Password
+            </Button>
+          )}
         </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Profile Card */}
         <Card className="md:col-span-1 text-center py-6">
           <div className="w-20 h-20 rounded-full bg-[#191F09] text-[#D4FF00] border border-[#D4FF00]/30 font-display font-bold text-2xl flex items-center justify-center mx-auto mb-3">
             {profileData.name.charAt(0) || 'A'}
@@ -126,7 +108,6 @@ export const AdminProfile = () => {
           </div>
         </Card>
 
-        {/* Profile Info Form */}
         <Card className="md:col-span-2" title="Administrative Profile Details" subtitle="Authorized account contact info">
           <form onSubmit={handleProfileSave} className="space-y-4">
             <FormInput
@@ -162,63 +143,42 @@ export const AdminProfile = () => {
               </span>
             </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={profileSaving || isCloudDemoMode()}
-              icon={<Save className="w-3.5 h-3.5" />}
-            >
-              {profileSaving ? 'Saving Profile...' : 'Save Profile Changes'}
-            </Button>
-            {isCloudDemoMode() && (
-              <CloudDemoBanner compact feature="Profile editing" />
+            <div className="flex flex-wrap items-center gap-2.5 pt-2">
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={profileSaving || cloudDemo}
+                icon={<Save className="w-3.5 h-3.5" />}
+              >
+                {profileSaving ? 'Saving Profile...' : 'Save Profile Changes'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={cloudDemo}
+                title={cloudDemo ? 'Available during a live demonstration.' : undefined}
+                icon={<Lock className="w-3.5 h-3.5" />}
+                onClick={() => setPasswordModalOpen(true)}
+              >
+                Change Password
+              </Button>
+            </div>
+
+            {cloudDemo && (
+              <CloudDemoBanner compact feature="Profile and password modification" />
             )}
           </form>
         </Card>
       </div>
 
-      {/* Change Password Card */}
-      <Card title="Change Password" subtitle="Update administrative access key">
-        <form onSubmit={handlePasswordChange} className="space-y-4 max-w-lg">
-          <PasswordInput
-            label="Current Password *"
-            placeholder="Enter current password"
-            value={passwordData.currentPassword}
-            onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
-            error={passErrors.currentPassword}
-          />
-
-          <PasswordInput
-            label="New Password *"
-            placeholder="At least 8 characters"
-            value={passwordData.newPassword}
-            onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-            error={passErrors.newPassword}
-          />
-
-          <PasswordInput
-            label="Confirm New Password *"
-            placeholder="Re-enter new password"
-            value={passwordData.confirmPassword}
-            onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-            error={passErrors.confirmPassword}
-          />
-
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={passwordSaving || isCloudDemoMode()}
-            icon={<Lock className="w-3.5 h-3.5" />}
-          >
-            {passwordSaving ? 'Updating Password...' : 'Update Password'}
-          </Button>
-          {isCloudDemoMode() && (
-            <CloudDemoBanner compact feature="Password modification" />
-          )}
-        </form>
-      </Card>
+      <ChangePasswordModal
+        isOpen={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        onSubmit={handlePasswordSubmit}
+        disabled={cloudDemo}
+      />
     </div>
   );
 };

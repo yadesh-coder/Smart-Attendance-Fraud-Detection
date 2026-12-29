@@ -100,7 +100,8 @@ public class DeviceRepository {
 
     public Optional<Map<String, Object>> findLatestVerificationForAttempt(long studentUserId, String sessionId, String attemptId) {
         List<Map<String, Object>> rows = ciList(jdbc.queryForList(
-                "SELECT id, attempt_id, attendance_attempt_id, session_id, student_user_id, status, reason, verified_at " +
+                "SELECT id, attempt_id, attendance_attempt_id, session_id, student_user_id, " +
+                "submitted_fingerprint_hash, enrolled_fingerprint_hash, status, reason, verified_at " +
                 "FROM " + db("attendance_device_db") + ".device_verification_attempts " +
                 "WHERE student_user_id = ? AND session_id = ? AND attendance_attempt_id = ? " +
                 "ORDER BY id DESC LIMIT 1",
@@ -129,6 +130,34 @@ public class DeviceRepository {
                 "WHERE id = ? AND UPPER(enrollment_status) = 'COMPLETED'",
                 TimeUtils.nowUtcTimestamp(), studentProfileId
         );
+    }
+
+    /**
+     * Synchronizes students.enrollment_status against authoritative face & device enrollment records:
+     * COMPLETED when both face + device are complete; IN_PROGRESS when only one is complete; PENDING when neither.
+     */
+    public String syncStudentEnrollmentStatus(long studentProfileId, String studentEmail) {
+        List<Integer> faceOk = jdbc.queryForList(
+                "SELECT COUNT(*) FROM " + db("attendance_student_db") + ".face_enrollments " +
+                "WHERE student_id = ? AND UPPER(status) IN ('COMPLETED','REGISTERED') " +
+                "AND template_reference IS NOT NULL AND CHAR_LENGTH(TRIM(template_reference)) > 0",
+                Integer.class, studentProfileId
+        );
+        List<Integer> devOk = jdbc.queryForList(
+                "SELECT COUNT(*) FROM " + db("attendance_device_db") + ".device_enrollments " +
+                "WHERE LOWER(student_email) = LOWER(?) AND UPPER(status) = 'COMPLETED' " +
+                "AND device_fingerprint_hash IS NOT NULL AND CHAR_LENGTH(TRIM(device_fingerprint_hash)) > 0 " +
+                "AND UPPER(device_fingerprint_hash) NOT LIKE 'RESET_PENDING_%'",
+                Integer.class, studentEmail
+        );
+        boolean faceDone = !faceOk.isEmpty() && faceOk.get(0) != null && faceOk.get(0) > 0;
+        boolean devDone = !devOk.isEmpty() && devOk.get(0) != null && devOk.get(0) > 0;
+        String newStatus = (faceDone && devDone) ? "COMPLETED" : ((faceDone || devDone) ? "IN_PROGRESS" : "PENDING");
+        jdbc.update(
+                "UPDATE " + db("attendance_student_db") + ".students SET enrollment_status = ?, updated_at = ? WHERE id = ?",
+                newStatus, TimeUtils.nowUtcTimestamp(), studentProfileId
+        );
+        return newStatus;
     }
 
     public void updateAttemptDeviceStatus(String attemptId, long studentUserId, String sessionId, String deviceStatus) {

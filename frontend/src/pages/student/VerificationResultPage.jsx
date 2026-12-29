@@ -1,14 +1,20 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { VerificationStepper } from '../../components/student/VerificationStepper';
 import { AttendanceResultCard } from '../../components/student/AttendanceResultCard';
 import { useVerification } from '../../context/VerificationContext';
+import { releaseAllActiveSensors } from '../../utils/mediaCleanup';
 
 export const VerificationResultPage = () => {
   const navigate = useNavigate();
   const { stepData } = useVerification();
   const decision = stepData.finalDecision;
+
+  // Guarantee all camera streams and GPS watchers are released when final result is displayed.
+  useEffect(() => {
+    releaseAllActiveSensors();
+  }, []);
 
   // Determine failed step if any
   const getFailedStepName = () => {

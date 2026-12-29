@@ -39,9 +39,16 @@ public final class FacultyDtos {
     ) {}
 
     public record UpdateSessionRequest(
+            String sessionDate,
+            String startTime,
             Integer durationMinutes,
             String endTime,
-            Double allowedRadiusMeters
+            Double allowedRadiusMeters,
+            Double latitude,
+            Double longitude,
+            Double locationAccuracyMeters,
+            Long locationTimestamp,
+            String locationSource
     ) {}
 
     public record AttendanceCorrectionRequest(

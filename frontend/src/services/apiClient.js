@@ -701,7 +701,8 @@ function getMockResponse(endpoint, method, body) {
     return {
       geoFencingRadiusMeters: 50,
       faceRecognitionThreshold: 0.85,
-      qrCodeValiditySeconds: 30,
+      qrCodeValiditySeconds: 60,
+      effectiveQrRotationSeconds: 60,
       requireDeviceVerification: true,
       allowProxyAppeal: true,
       notifyOnCriticalFraud: true,

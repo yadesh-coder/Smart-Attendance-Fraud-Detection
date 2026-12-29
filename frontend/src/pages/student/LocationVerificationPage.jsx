@@ -60,6 +60,26 @@ const LocationVerificationPageInner = () => {
     };
   }, []);
 
+  // Automatically cancel GPS acquisition if the session hits its scheduled end time.
+  useEffect(() => {
+    const endIso = activeSession?.endAt;
+    if (!endIso) return undefined;
+    const waitMs = new Date(endIso).getTime() - Date.now();
+    if (waitMs <= 0) {
+      gps.cancel();
+      setUiState('SERVICE_UNAVAILABLE');
+      setErrorMessage('Attendance session has closed or expired.');
+      return undefined;
+    }
+    if (waitMs > 24 * 60 * 60 * 1000) return undefined;
+    const t = setTimeout(() => {
+      gps.cancel();
+      setUiState('SERVICE_UNAVAILABLE');
+      setErrorMessage('Attendance session has closed or expired.');
+    }, waitMs);
+    return () => clearTimeout(t);
+  }, [activeSession?.endAt]);
+
   const submitReading = useCallback(
     async (reading) => {
       if (submittingRef.current) return;

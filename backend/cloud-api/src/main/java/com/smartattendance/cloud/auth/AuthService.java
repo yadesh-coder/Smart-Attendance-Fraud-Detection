@@ -112,12 +112,13 @@ public class AuthService {
 
     public void logout(CloudUserPrincipal principal) {
         if (principal != null && principal.jti() != null) {
-            revocationStore.revoke(principal.jti(), principal.expiresAt());
+            revocationStore.revoke(principal.jti(), principal.expiresAt(), principal.userId());
         }
     }
 
     @Transactional
     public Map<String, Object> changePassword(CloudUserPrincipal principal, ChangePasswordRequest request) {
+        PasswordPolicy.validate(request.newPassword());
         if (request.currentPassword().equals(request.newPassword())) {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "SAME_PASSWORD", "New password must differ from current password.");
         }
@@ -143,7 +144,7 @@ public class AuthService {
         );
 
         // Revoke current token jti as well (all prior tokens also fail live pwdVer check)
-        revocationStore.revoke(principal.jti(), principal.expiresAt());
+        revocationStore.revoke(principal.jti(), principal.expiresAt(), principal.userId());
 
         String freshToken = jwtTokenService.generateToken(
                 principal.userId(),

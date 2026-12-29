@@ -16,6 +16,8 @@ const DeviceVerificationPageInner = () => {
   const [status, setStatus] = useState('CHECKING');
   const [errorMessage, setErrorMessage] = useState(null);
   const redirectTimerRef = useRef(null);
+  const inFlightRef = useRef(false);
+  const autoAttemptedKeyRef = useRef(null);
 
   useEffect(() => {
     return () => {
@@ -36,13 +38,18 @@ const DeviceVerificationPageInner = () => {
     }
   }, [stepData.qrVerified, stepData.faceVerified, stepData.locationVerified, navigate]);
 
-  const runDeviceVerification = useCallback(async () => {
-    if (!activeSession) return;
+  const runDeviceVerification = useCallback(async ({ manualRetry = false } = {}) => {
+    if (!activeSession || inFlightRef.current) return;
+    const targetSessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id;
+    const attemptKey = `${targetSessionId || ''}:${stepData.attemptId || ''}`;
+    if (!manualRetry && autoAttemptedKeyRef.current === attemptKey) return;
+
+    inFlightRef.current = true;
+    autoAttemptedKeyRef.current = attemptKey;
     setStatus('CHECKING');
     setErrorMessage(null);
 
     try {
-      const targetSessionId = activeSession?.sessionId || stepData.sessionId || activeSession?.id;
       const result = await verificationService.verifyDevice(null, targetSessionId, stepData.attemptId);
 
       if (result.status === 'VERIFIED' || result.isRecognized) {
@@ -84,14 +91,26 @@ const DeviceVerificationPageInner = () => {
         deviceStatus: 'FAILED',
         rawDeviceStatus: 'DEVICE_MISMATCH',
       });
+    } finally {
+      inFlightRef.current = false;
     }
   }, [activeSession, stepData.sessionId, stepData.attemptId, updateStepData, navigate]);
 
   useEffect(() => {
-    if (activeSession && stepData.qrVerified && stepData.faceVerified && stepData.locationVerified) {
-      runDeviceVerification();
+    if (!activeSession || !stepData.qrVerified || !stepData.faceVerified || !stepData.locationVerified) {
+      return;
     }
-  }, [activeSession, stepData.qrVerified, stepData.faceVerified, stepData.locationVerified, runDeviceVerification]);
+    if (stepData.deviceVerified) {
+      setStatus('VERIFIED');
+      if (!redirectTimerRef.current) {
+        redirectTimerRef.current = setTimeout(() => {
+          navigate('/student/verification/summary');
+        }, 300);
+      }
+      return;
+    }
+    runDeviceVerification({ manualRetry: false });
+  }, [activeSession, stepData.qrVerified, stepData.faceVerified, stepData.locationVerified, stepData.deviceVerified, runDeviceVerification, navigate]);
 
   if (!activeSession) {
     return (
@@ -187,7 +206,7 @@ const DeviceVerificationPageInner = () => {
               size="md"
               icon={status === 'CHECKING' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
               disabled={status === 'CHECKING'}
-              onClick={runDeviceVerification}
+              onClick={() => runDeviceVerification({ manualRetry: true })}
             >
               {status === 'CHECKING' ? 'Checking Device...' : 'Try Again'}
             </Button>

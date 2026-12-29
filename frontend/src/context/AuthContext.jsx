@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
 import { BACKEND_MODE_STORAGE_KEY, getBackendMode } from '../utils/backendMode';
 import { clearQueryCache, setCacheUserScope } from '../utils/queryCache';
+import { releaseAllActiveSensors } from '../utils/mediaCleanup';
 
 const AuthContext = createContext(undefined);
 
@@ -157,6 +158,8 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = (navigateFn) => {
+    // 0. Immediately release any active camera streams or GPS watchers on logout.
+    releaseAllActiveSensors();
     // 1. Mark as logging out and clear credentials + cache synchronously so no request can re-hydrate old scope
     setIsLoggingOut(true);
     clearQueryCache();

@@ -1,33 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { ChangePasswordModal } from '../../components/common/ChangePasswordModal';
 import { CloudDemoBanner, isCloudDemoMode } from '../../components/common/CloudDemoRestrictionCard';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { studentService } from '../../services/studentService';
-import { Lock, KeyRound, AlertCircle, Save, ShieldCheck } from 'lucide-react';
+import { Lock, KeyRound, AlertCircle, ShieldCheck } from 'lucide-react';
 
 export const StudentProfile = () => {
   const { user, updateUser } = useAuth();
   const { addToast } = useToast();
+  const cloudDemo = isCloudDemoMode();
 
   const [enrollmentStatus, setEnrollmentStatus] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [profileError, setProfileError] = useState(null);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
-  const [passwordData, setPasswordData] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-  });
-
-  const [isChangingPassword, setIsChangingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState(null);
-
-  React.useEffect(() => {
+  useEffect(() => {
     let isMounted = true;
 
     const loadProfileData = async () => {
@@ -77,65 +71,50 @@ export const StudentProfile = () => {
     profile?.enrollmentStatus === 'COMPLETED' ||
     (isFaceRegistered && isDeviceRegistered);
 
-  const handlePasswordInputChange = (e) => {
-    const { name, value } = e.target;
-    setPasswordData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleChangePassword = async (e) => {
-    e.preventDefault();
-    setPasswordError(null);
-
-    if (!passwordData.currentPassword || !passwordData.newPassword) {
-      setPasswordError('Please fill in current and new passwords.');
-      return;
+  const handlePasswordSubmit = async (currentPassword, newPassword) => {
+    const res = await studentService.changePassword(currentPassword, newPassword);
+    if (res && res.success === false) {
+      return res;
     }
-
-    if (passwordData.newPassword !== passwordData.confirmPassword) {
-      setPasswordError('New password and confirmation do not match.');
-      return;
-    }
-
-    setIsChangingPassword(true);
-
-    try {
-      const res = await studentService.changePassword(
-        passwordData.currentPassword,
-        passwordData.newPassword
-      );
-      if (res && res.success === false) {
-        setPasswordError(res.message || 'Failed to change password on backend.');
-        return;
-      }
-      addToast('success', 'Password Updated', 'Password updated successfully.');
-      setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    } catch (err) {
-      setPasswordError(err?.message || 'Failed to change password on backend.');
-    } finally {
-      setIsChangingPassword(false);
-    }
+    addToast('success', 'Password Updated', 'Password updated successfully.');
+    return { success: true };
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+    <div className="space-y-6 max-w-3xl mx-auto">
       <PageHeader
         title="Student Profile & Security"
-        subtitle="View read-only academic enrollment details and update account security password."
+        subtitle="View read-only academic enrollment details and manage your account password."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            icon={<KeyRound className="w-4 h-4" />}
+            disabled={cloudDemo}
+            title={cloudDemo ? 'Available during a live demonstration.' : undefined}
+            onClick={() => setPasswordModalOpen(true)}
+          >
+            Change Password
+          </Button>
+        }
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Read-Only Academic Profile */}
-        <Card className="lg:col-span-2" title="Read-Only Academic Enrollment Details">
-          {loading ? (
-            <div className="py-12 text-center text-xs text-slate-400">
-              Loading student academic profile...
-            </div>
-          ) : profileError ? (
-            <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{profileError}</span>
-            </div>
-          ) : (
+      {cloudDemo && (
+        <CloudDemoBanner compact feature="Password modification" />
+      )}
+
+      <Card title="Read-Only Academic Enrollment Details">
+        {loading ? (
+          <div className="py-12 text-center text-xs text-slate-400">
+            Loading student academic profile...
+          </div>
+        ) : profileError ? (
+          <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{profileError}</span>
+          </div>
+        ) : (
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -242,83 +221,21 @@ export const StudentProfile = () => {
               </div>
             </div>
 
-            <div className="pt-2 text-[11px] text-slate-400 italic">
-              Note: Academic details are locked for student security. To request corrections, please contact your Academic Administrator.
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-slate-400 italic">
+                Note: Academic details are locked for student security. Contact your Academic Administrator for corrections.
+              </p>
             </div>
           </div>
-          )}
-        </Card>
+        )}
+      </Card>
 
-        {/* Right Column: Password Change Form */}
-        <Card title="Change Account Password">
-          {passwordError && (
-            <div className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{passwordError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleChangePassword} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Current Password
-              </label>
-              <input
-                type="password"
-                name="currentPassword"
-                value={passwordData.currentPassword}
-                onChange={handlePasswordInputChange}
-                required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                New Password
-              </label>
-              <input
-                type="password"
-                name="newPassword"
-                value={passwordData.newPassword}
-                onChange={handlePasswordInputChange}
-                required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Confirm New Password
-              </label>
-              <input
-                type="password"
-                name="confirmPassword"
-                value={passwordData.confirmPassword}
-                onChange={handlePasswordInputChange}
-                required
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#D4FF00]/25 focus:border-[#D4FF00]/70"
-              />
-            </div>
-
-            <div className="pt-2 space-y-2">
-              {isCloudDemoMode() && (
-                <CloudDemoBanner compact feature="Password modification" />
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                icon={<KeyRound className="w-4 h-4" />}
-                disabled={isChangingPassword || isCloudDemoMode()}
-                className="w-full justify-center"
-              >
-                {isChangingPassword ? 'Updating Password...' : 'Change Password'}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      </div>
+      <ChangePasswordModal
+        isOpen={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        onSubmit={handlePasswordSubmit}
+        disabled={cloudDemo}
+      />
     </div>
   );
 };

@@ -28,7 +28,7 @@ import {
 export const StudentDashboard = () => {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
-  const { setActiveSession } = useVerification();
+  const { setActiveSession, resetVerification } = useVerification();
 
   const [summary, setSummary] = useState(null);
   const [liveSessions, setLiveSessions] = useState([]);
@@ -48,10 +48,17 @@ export const StudentDashboard = () => {
   const userSetupFlagRef = useRef(user?.isFirstTimeSetupComplete);
   userSetupFlagRef.current = user?.isFirstTimeSetupComplete;
 
-  const deduplicateSessions = (list) => {
+  const filterActiveAndDedup = (list) => {
+    const now = Date.now();
     const seen = new Set();
     const result = [];
     for (const s of list || []) {
+      const st = String(s.status || '').toUpperCase();
+      if (st !== 'LIVE' && st !== 'ACTIVE') continue;
+      if (s.endAt) {
+        const endEpoch = new Date(s.endAt).getTime();
+        if (!Number.isNaN(endEpoch) && endEpoch <= now) continue;
+      }
       const key = s.sessionId || s.id || `${s.subjectCode}_${s.date}_${s.startTime}_${s.endTime}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -88,7 +95,7 @@ export const StudentDashboard = () => {
 
       if (!isMountedRef.current || controller.signal.aborted || reqId !== requestSeqRef.current) return;
 
-      const dedupedSessions = deduplicateSessions(sessionsData);
+      const dedupedSessions = filterActiveAndDedup(sessionsData);
       const attended = (historyData || []).filter((r) => r.attendanceStatus === 'PRESENT').length;
       const total = (historyData || []).length;
 
@@ -155,9 +162,29 @@ export const StudentDashboard = () => {
     };
   }, [fetchDashboardData]);
 
+  // Immediate transition-boundary refresh when the earliest active session hits endAt.
+  useEffect(() => {
+    if (!liveSessions || liveSessions.length === 0) return undefined;
+    let soonestMs = Infinity;
+    const now = Date.now();
+    for (const s of liveSessions) {
+      if (!s.endAt) continue;
+      const diff = new Date(s.endAt).getTime() - now;
+      if (diff > 0 && diff < soonestMs) soonestMs = diff;
+    }
+    if (!Number.isFinite(soonestMs) || soonestMs > 24 * 60 * 60 * 1000) return undefined;
+    const boundaryTimer = setTimeout(() => {
+      setLiveSessions((prev) => prev.filter((s) => !s.endAt || new Date(s.endAt).getTime() > Date.now()));
+      fetchDashboardData(false);
+    }, soonestMs + 300);
+    return () => clearTimeout(boundaryTimer);
+  }, [liveSessions, fetchDashboardData]);
+
   const handleJoinSession = (session) => {
+    if (session?.alreadySubmitted) return;
+    resetVerification();
     setActiveSession(session);
-    navigate('/student/verification');
+    navigate('/student/verification/qr');
   };
 
   const isFaceRegistered = enrollmentStatus?.faceEnrollmentCompleted || studentProfile?.faceRegistered === true;
@@ -409,22 +436,26 @@ export const StudentDashboard = () => {
                 <Button
                   variant="primary"
                   size="lg"
+                  disabled={!!primarySession.alreadySubmitted}
                   icon={<QrCode className="w-4 h-4" />}
                   onClick={() => handleJoinSession(primarySession)}
                 >
-                  Scan QR / Join
+                  {primarySession.alreadySubmitted ? `Recorded (${primarySession.attendanceStatus || 'SUBMITTED'})` : 'Scan QR / Join'}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  icon={<KeyRound className="w-4 h-4" />}
-                  onClick={() => {
-                    setActiveSession(primarySession);
-                    navigate('/student/verification/qr');
-                  }}
-                >
-                  Enter Code
-                </Button>
+                {!primarySession.alreadySubmitted && (
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    icon={<KeyRound className="w-4 h-4" />}
+                    onClick={() => {
+                      resetVerification();
+                      setActiveSession(primarySession);
+                      navigate('/student/verification/qr');
+                    }}
+                  >
+                    Enter Code
+                  </Button>
+                )}
               </div>
             </>
           ) : (

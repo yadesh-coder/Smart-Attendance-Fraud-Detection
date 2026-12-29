@@ -4,6 +4,7 @@ import com.smartattendance.cloud.audit.AuditLogService;
 import com.smartattendance.cloud.common.PaginationUtils;
 import com.smartattendance.cloud.common.TimeUtils;
 import com.smartattendance.cloud.exception.CloudApiException;
+import com.smartattendance.cloud.face.MlClient;
 import com.smartattendance.cloud.faculty.FacultyService;
 import com.smartattendance.cloud.security.CloudUserPrincipal;
 import com.smartattendance.cloud.security.LoginRateLimiter;
@@ -35,6 +36,7 @@ public class StudentService {
     private final LocationVerificationProvider locationProvider;
     private final DeviceVerificationProvider deviceProvider;
     private final FraudEvaluationProvider fraudProvider;
+    private final MlClient mlClient;
     private final LoginRateLimiter unknownCodeRateLimiter = new LoginRateLimiter(8, 300);
 
     public StudentService(
@@ -45,7 +47,8 @@ public class StudentService {
             FaceVerificationProvider faceProvider,
             LocationVerificationProvider locationProvider,
             DeviceVerificationProvider deviceProvider,
-            FraudEvaluationProvider fraudProvider
+            FraudEvaluationProvider fraudProvider,
+            MlClient mlClient
     ) {
         this.repo = repo;
         this.facultyService = facultyService;
@@ -55,6 +58,7 @@ public class StudentService {
         this.locationProvider = locationProvider;
         this.deviceProvider = deviceProvider;
         this.fraudProvider = fraudProvider;
+        this.mlClient = mlClient;
     }
 
     // ================= PROFILE & DASHBOARD =================
@@ -123,14 +127,29 @@ public class StudentService {
     public Map<String, Object> getFaceStatus(CloudUserPrincipal actor) {
         Map<String, Object> s = requireStudentProfile(actor);
         EnrollmentSnapshot enroll = buildEnrollmentSnapshot(actor, s);
+        MlClient.MlReadiness readiness = mlClient.checkReadiness();
+        boolean mlAvailable = readiness.faceReady();
+        String mlStatus = readiness.status();
+
+        String message;
+        if (enroll.faceCompleted()) {
+            message = mlAvailable
+                    ? "Face enrollment record is completed and face recognition service is ready."
+                    : "Face enrollment record is completed. Face verification is currently unavailable (" + mlStatus + ").";
+        } else if (mlAvailable) {
+            message = "Face biometric enrollment is pending. Face recognition service is ready.";
+        } else {
+            message = "Face biometric enrollment is pending. Face recognition service is currently unavailable (" + mlStatus + ").";
+        }
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", enroll.faceStatus());
         out.put("registered", enroll.faceCompleted());
         out.put("authoritativeStore", "attendance_student_db.face_enrollments");
-        out.put("biometricProcessingAvailable", false);
-        out.put("message", enroll.faceCompleted()
-                ? "Face enrollment record is completed."
-                : "Face biometric enrollment is pending. Processing is unavailable until Phase 5G ML integration.");
+        out.put("biometricProcessingAvailable", mlAvailable);
+        out.put("mlServiceStatus", mlStatus);
+        out.put("livenessSupported", false);
+        out.put("message", message);
         return out;
     }
 
@@ -275,7 +294,7 @@ public class StudentService {
             Map<String, Object> sub = subjectsMap.get(subId);
             if (sub == null) continue;
 
-            Timestamp createdAt = s.get("created_at") instanceof Timestamp ts ? ts : null;
+            Instant createdAt = TimeUtils.toUtcInstant(s.get("created_at"));
             if (!isEligibleForSubject(actor.userId(), student, sub, assignments.getOrDefault(subId, List.of()), createdAt)) {
                 continue;
             }
@@ -297,13 +316,13 @@ public class StudentService {
 
         String status = StudentRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
         ZonedDateTime nowIst = ZonedDateTime.now(IST);
-        if ((!"LIVE".equals(status) && !"ACTIVE".equals(status)) || isSessionExpired(s, nowIst)) {
-            throw new CloudApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_LIVE", "Attendance session is closed, expired, or cancelled.");
+        if ((!"LIVE".equals(status) && !"ACTIVE".equals(status)) || isSessionExpired(s, nowIst) || isSessionFutureScheduled(s, nowIst)) {
+            throw new CloudApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_LIVE", "Attendance session is closed, expired, not yet started, or cancelled.");
         }
         String subId = StudentRepository.str(s.get("subject_id"), "");
         Map<String, Object> sub = repo.findSubjectWithFaculty(subId)
                 .orElseThrow(() -> new CloudApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Subject is unavailable."));
-        Timestamp createdAt = s.get("created_at") instanceof Timestamp ts ? ts : null;
+        Instant createdAt = TimeUtils.toUtcInstant(s.get("created_at"));
         if (!"ACTIVE".equalsIgnoreCase(StudentRepository.str(sub.get("status"), ""))
                 || !isEligibleForSubject(actor.userId(), student, sub, repo.findActiveAssignmentsForSubject(subId), createdAt)) {
             throw new CloudApiException(HttpStatus.FORBIDDEN, "STUDENT_INELIGIBLE", "You are not eligible for this attendance session.");
@@ -679,10 +698,11 @@ public class StudentService {
         if ("CANCELLED".equals(status)) {
             throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_CANCELLED", "Attendance session was cancelled.");
         }
-        if ("CLOSED".equals(status) || "EXPIRED".equals(status) || isSessionExpired(s, ZonedDateTime.now(IST))) {
+        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        if ("CLOSED".equals(status) || "EXPIRED".equals(status) || "MISSED_REVIEW".equals(status) || isSessionExpired(s, nowIst)) {
             throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Attendance session has closed or expired.");
         }
-        if (!"LIVE".equals(status) && !"ACTIVE".equals(status)) {
+        if (isSessionFutureScheduled(s, nowIst) || (!"LIVE".equals(status) && !"ACTIVE".equals(status))) {
             throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_LIVE", "Attendance session is not yet live.");
         }
         return s;
@@ -692,7 +712,7 @@ public class StudentService {
         String subId = StudentRepository.str(session.get("subject_id"), "");
         Map<String, Object> sub = repo.findSubjectWithFaculty(subId)
                 .orElseThrow(() -> new CloudApiException(HttpStatus.FORBIDDEN, "STUDENT_INELIGIBLE", "Subject is unavailable."));
-        Timestamp createdAt = session.get("created_at") instanceof Timestamp ts ? ts : null;
+        Instant createdAt = TimeUtils.toUtcInstant(session.get("created_at"));
         if (!"ACTIVE".equalsIgnoreCase(StudentRepository.str(sub.get("status"), ""))
                 || !isEligibleForSubject(actor.userId(), student, sub, repo.findActiveAssignmentsForSubject(subId), createdAt)) {
             throw new CloudApiException(HttpStatus.FORBIDDEN, "STUDENT_INELIGIBLE", "You are not eligible to submit attendance for this session.");
@@ -732,12 +752,13 @@ public class StudentService {
 
     private boolean isEligibleForSubject(
             long studentUserId, Map<String, Object> student, Map<String, Object> subject,
-            List<Map<String, Object>> activeAssignments, Timestamp sessionCreatedAtCutoff
+            List<Map<String, Object>> activeAssignments, Instant sessionCreatedAtCutoff
     ) {
         if (!activeAssignments.isEmpty()) {
             for (Map<String, Object> a : activeAssignments) {
                 if (a.get("student_user_id") instanceof Number n && n.longValue() == studentUserId) {
-                    if (sessionCreatedAtCutoff != null && a.get("assigned_at") instanceof Timestamp ats && ats.after(sessionCreatedAtCutoff)) {
+                    Instant assignedAt = TimeUtils.toUtcInstant(a.get("assigned_at"));
+                    if (sessionCreatedAtCutoff != null && assignedAt != null && assignedAt.isAfter(sessionCreatedAtCutoff)) {
                         return false; // Enrolled after session started
                     }
                     return true;
@@ -835,6 +856,8 @@ public class StudentService {
         String start = StudentRepository.str(s.get("start_time"), "");
         String end = StudentRepository.str(s.get("end_time"), "");
         long remainingSec = computeRemainingSeconds(date, end, nowIst);
+        String startAt = toIstIso(date, start);
+        String endAt = toIstIso(date, end);
         String attStatus = rec != null ? StudentRepository.str(rec.get("attendance_status"), "PENDING") : "NOT_SUBMITTED";
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -847,6 +870,9 @@ public class StudentService {
         out.put("sessionDate", date);
         out.put("startTime", start);
         out.put("endTime", end);
+        out.put("startAt", startAt);
+        out.put("endAt", endAt);
+        out.put("serverNow", Instant.now().toString());
         out.put("remainingSeconds", remainingSec);
         out.put("allowedRadiusMeters", s.get("allowed_radius_meters"));
         out.put("status", StudentRepository.str(s.get("status"), "LIVE"));
@@ -891,7 +917,7 @@ public class StudentService {
             LocalDate d = LocalDate.parse(StudentRepository.str(s.get("session_date"), ""));
             String endRaw = StudentRepository.str(s.get("end_time"), "");
             LocalTime t = LocalTime.parse(endRaw.length() >= 5 ? endRaw.substring(0, 5) : endRaw);
-            return nowIst.isAfter(ZonedDateTime.of(d, t, IST));
+            return !nowIst.isBefore(ZonedDateTime.of(d, t, IST));
         } catch (Exception ex) { return false; }
     }
 
@@ -900,8 +926,16 @@ public class StudentService {
             LocalDate d = LocalDate.parse(StudentRepository.str(s.get("session_date"), ""));
             String startRaw = StudentRepository.str(s.get("start_time"), "");
             LocalTime t = LocalTime.parse(startRaw.length() >= 5 ? startRaw.substring(0, 5) : startRaw);
-            return ZonedDateTime.of(d, t, IST).isAfter(nowIst.plusMinutes(5));
+            return ZonedDateTime.of(d, t, IST).isAfter(nowIst);
         } catch (Exception ex) { return false; }
+    }
+
+    private String toIstIso(String date, String timeRaw) {
+        try {
+            LocalDate d = LocalDate.parse(date);
+            LocalTime t = LocalTime.parse(timeRaw.length() >= 5 ? timeRaw.substring(0, 5) : timeRaw);
+            return ZonedDateTime.of(d, t, IST).toOffsetDateTime().toString();
+        } catch (Exception ex) { return null; }
     }
 
     private long computeRemainingSeconds(String date, String endRaw, ZonedDateTime nowIst) {

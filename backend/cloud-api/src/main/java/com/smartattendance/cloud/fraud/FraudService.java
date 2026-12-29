@@ -1,7 +1,9 @@
 package com.smartattendance.cloud.fraud;
 
+import com.smartattendance.cloud.common.TimeUtils;
 import com.smartattendance.cloud.face.MlClient;
 import com.smartattendance.cloud.face.MlClient.PredictResult;
+import com.smartattendance.cloud.fraud.FraudRepository.ContextualFeatures;
 import com.smartattendance.cloud.fraud.FraudRuleEngine.EvaluationResult;
 import com.smartattendance.cloud.fraud.FraudRuleEngine.TriggeredRule;
 import com.smartattendance.cloud.student.VerificationProviders.FraudDecisionResult;
@@ -100,6 +102,9 @@ public class FraudService implements FraudEvaluationProvider {
         final Double persistScore = anomalyScore;
         final String persistLabel = anomalyLabel;
         final String subjectId = repo.findSubjectIdForSession(input.sessionId());
+        final ContextualFeatures contextual = "PENDING".equalsIgnoreCase(persistDecision)
+                ? ContextualFeatures.empty()
+                : repo.collectContextualFeatures(input.attemptId(), input.sessionId(), input.studentUserId(), subjectId, TimeUtils.nowUtc());
 
         txTemplate.executeWithoutResult(st -> {
             String assessmentId = repo.upsertAssessment(
@@ -111,7 +116,7 @@ public class FraudService implements FraudEvaluationProvider {
             if (!"PENDING".equalsIgnoreCase(persistDecision)) {
                 repo.upsertMlFeatures(
                         input.attemptId(), input.sessionId(), input.studentUserId(), subjectId,
-                        features, deterministicRuleCount, base.riskLevel(), base.decision(),
+                        features, contextual, deterministicRuleCount, base.riskLevel(), base.decision(),
                         persistScore, persistLabel
                 );
             }

@@ -1,4 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import {
+  registerGeoWatch,
+  clearGeoWatch,
+  registerSensorCleanup,
+} from '../utils/mediaCleanup';
 
 const MAX_ACQUISITION_MS = 20000;
 const GOOD_ENOUGH_ACCURACY_METERS = 25;
@@ -101,16 +106,14 @@ export function useHighAccuracyLocation({
   const bestRef = useRef(null);
   const countRef = useRef(0);
   const activeRef = useRef(false);
+  const generationRef = useRef(0);
   const startedAtRef = useRef(0);
   const lastRejectCodeRef = useRef(null);
 
   const cleanupWatch = useCallback(() => {
-    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      try {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      } catch {
-        // ignore clearWatch errors
-      }
+    generationRef.current += 1;
+    if (watchIdRef.current !== null) {
+      clearGeoWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
     if (timerRef.current !== null) {
@@ -180,23 +183,24 @@ export function useHighAccuracyLocation({
       }
 
       activeRef.current = true;
+      const myGen = ++generationRef.current;
       startedAtRef.current = Date.now();
       setStatus('ACQUIRING');
 
       tickRef.current = setInterval(() => {
-        if (activeRef.current) {
+        if (activeRef.current && generationRef.current === myGen) {
           setElapsedMs(Date.now() - startedAtRef.current);
         }
       }, 250);
 
       timerRef.current = setTimeout(() => {
-        if (activeRef.current) {
+        if (activeRef.current && generationRef.current === myGen) {
           finishWithBest(onComplete);
         }
       }, timeoutMs);
 
       const handleSuccess = (pos) => {
-        if (!activeRef.current) return;
+        if (!activeRef.current || generationRef.current !== myGen) return;
         const check = isValidCoordReading(pos);
         if (!check.ok) {
           lastRejectCodeRef.current = check.code;
@@ -223,7 +227,7 @@ export function useHighAccuracyLocation({
       };
 
       const handleError = (err) => {
-        if (!activeRef.current) return;
+        if (!activeRef.current || generationRef.current !== myGen) return;
         // If we already captured a valid reading, finish with it instead of discarding on transient error
         if (bestRef.current && err?.code === err?.TIMEOUT) {
           finishWithBest(onComplete);
@@ -248,7 +252,12 @@ export function useHighAccuracyLocation({
 
       const geoOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs };
       if (typeof navigator.geolocation.watchPosition === 'function') {
-        watchIdRef.current = navigator.geolocation.watchPosition(handleSuccess, handleError, geoOptions);
+        const wid = navigator.geolocation.watchPosition(handleSuccess, handleError, geoOptions);
+        if (!activeRef.current || generationRef.current !== myGen) {
+          clearGeoWatch(wid);
+        } else {
+          watchIdRef.current = registerGeoWatch(wid);
+        }
       } else {
         navigator.geolocation.getCurrentPosition(handleSuccess, handleError, geoOptions);
       }
@@ -265,7 +274,25 @@ export function useHighAccuracyLocation({
     }
   }, [cleanupWatch, maxAccuracyMeters]);
 
-  useEffect(() => cleanupWatch, [cleanupWatch]);
+  useEffect(() => {
+    const unregister = registerSensorCleanup(cleanupWatch);
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        cleanupWatch();
+      }
+    };
+    const onPageHide = () => cleanupWatch();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      unregister();
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      cleanupWatch();
+    };
+  }, [cleanupWatch]);
 
   const quality = classifyLocationQuality(reading?.accuracy ?? null);
 
