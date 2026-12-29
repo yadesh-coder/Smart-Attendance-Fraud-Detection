@@ -68,6 +68,7 @@ public class MlClient {
         this.props = props;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(props.getConnectTimeoutMs()))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         this.semaphore = new Semaphore(props.getMaxConcurrent());
     }
@@ -93,7 +94,7 @@ public class MlClient {
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(props.getBaseUrl() + "/api/ml/ready"))
-                    .timeout(Duration.ofMillis(Math.min(props.getConnectTimeoutMs() + 1000, 4000)))
+                    .timeout(Duration.ofMillis(props.getReadyTimeoutMs()))
                     .GET()
                     .build();
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -222,7 +223,7 @@ public class MlClient {
             String json = mapper.writeValueAsString(Map.of("features", features));
             HttpRequest.Builder rb = HttpRequest.newBuilder()
                     .uri(URI.create(props.getBaseUrl() + "/api/ml/predict"))
-                    .timeout(Duration.ofMillis(Math.min(props.getReadTimeoutMs(), 8000)))
+                    .timeout(Duration.ofMillis(props.getPredictTimeoutMs()))
                     .header("Content-Type", "application/json")
                     .header("X-Service-Secret", props.getInternalSecret())
                     .POST(HttpRequest.BodyPublishers.ofString(json));

@@ -24,8 +24,14 @@ RUN groupadd --system --gid 10001 mlgroup \
 
 WORKDIR /app
 
+# Install requirements, then ensure ONLY headless OpenCV remains (insightface declares
+# GUI opencv-python in metadata, which overwrites opencv-python-headless and fails with
+# libxcb.so.1 on python:3.11-slim).
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && OCV_VER="$(python -c 'import importlib.metadata as m; print(m.version("opencv-python-headless"))')" \
+    && pip uninstall -y opencv-python opencv-python-headless \
+    && pip install --no-cache-dir --no-deps "opencv-python-headless==${OCV_VER}"
 
 COPY app/ ./app/
 
@@ -38,5 +44,7 @@ EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request, os; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT','8090') + '/api/ml/health', timeout=3)"
 
-# Single Uvicorn worker to prevent duplicate model loading in RAM
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8090} --workers 1 --no-access-log"]
+# Single Uvicorn worker to prevent duplicate model loading in RAM.
+# app.serve binds dual-stack AF_INET6 (::, IPV6_V6ONLY=0) by default so both IPv4
+# (127.0.0.1 healthcheck) and Railway WireGuard private IPv6 work in one listener.
+CMD ["python", "-m", "app.serve"]

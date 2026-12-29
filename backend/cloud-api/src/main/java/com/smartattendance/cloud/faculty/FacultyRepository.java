@@ -318,6 +318,36 @@ public class FacultyRepository {
     }
 
     /**
+     * Atomically transitions a session from one of {@code allowedFrom} into LIVE while
+     * issuing its initial QR token and 6-digit manual code in a single SQL statement.
+     * Prevents race windows where a session is LIVE without credentials or where two
+     * concurrent wake requests overwrite each other's newly generated credentials.
+     */
+    public int activateSessionAtomic(
+            long id, List<String> allowedFrom,
+            String qrHash, String plainQr, String manualCode,
+            Timestamp issuedAt, Timestamp expiresAt, Timestamp nowTs
+    ) {
+        String ph = String.join(",", Collections.nCopies(allowedFrom.size(), "?"));
+        List<Object> params = new ArrayList<>();
+        params.add(qrHash);
+        params.add(plainQr);
+        params.add(manualCode);
+        params.add(issuedAt);
+        params.add(expiresAt);
+        params.add(nowTs);
+        params.add(id);
+        params.addAll(allowedFrom);
+        return jdbc.update(
+                "UPDATE " + db("attendance_db") + ".attendance_sessions " +
+                "SET status = 'LIVE', qr_token_hash = ?, plaintext_qr_token = ?, attendance_code = ?, " +
+                "qr_issued_at = ?, qr_expires_at = ?, updated_at = ? " +
+                "WHERE id = ? AND UPPER(status) IN (" + ph + ")",
+                params.toArray()
+        );
+    }
+
+    /**
      * Atomically rotates ONLY the QR token when the session is LIVE/ACTIVE and its current
      * QR is missing or expired. Prevents concurrent polling races from invalidating a newly
      * issued token and preserves the existing 6-digit manual code unchanged.

@@ -7,10 +7,12 @@ import com.smartattendance.cloud.exception.CloudApiException;
 import com.smartattendance.cloud.faculty.FacultyDtos.*;
 import com.smartattendance.cloud.security.CloudUserPrincipal;
 import com.smartattendance.cloud.security.LoginRateLimiter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,17 +35,32 @@ public class FacultyService {
 
     private final FacultyRepository repo;
     private final AuditLogService audit;
+    private final TransactionTemplate txTemplate;
     private final LoginRateLimiter codeRateLimiter = new LoginRateLimiter(MAX_MANUAL_CODE_ATTEMPTS, 300);
     private volatile Clock clock = Clock.systemUTC();
 
     public FacultyService(FacultyRepository repo, AuditLogService audit) {
+        this(repo, audit, null);
+    }
+
+    @Autowired
+    public FacultyService(FacultyRepository repo, AuditLogService audit, TransactionTemplate txTemplate) {
         this.repo = repo;
         this.audit = audit;
+        this.txTemplate = txTemplate;
     }
 
     /** Test hook for controllable deterministic clocks; never exposed via HTTP. */
     public void setClock(Clock clock) {
         this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public Instant nowUtc() {
+        return currentInstant();
+    }
+
+    public ZonedDateTime nowIst() {
+        return currentIst();
     }
 
     private Instant currentInstant() {
@@ -52,6 +69,12 @@ public class FacultyService {
 
     private ZonedDateTime currentIst() {
         return ZonedDateTime.ofInstant(currentInstant(), IST);
+    }
+
+    private int inTxInt(java.util.function.IntSupplier work) {
+        if (txTemplate == null) return work.getAsInt();
+        Integer res = txTemplate.execute(st -> work.getAsInt());
+        return res != null ? res : 0;
     }
 
     // ================= PROFILE =================
@@ -171,6 +194,7 @@ public class FacultyService {
     }
 
     public List<Map<String, Object>> getStudentAttendanceHistory(CloudUserPrincipal actor, long studentProfileId) {
+        reconcileExpiredSessionsForFaculty(actor.userId());
         Map<String, Object> stu = getAssignedStudent(actor, studentProfileId);
         long studentUserId = ((Number) stu.get("userId")).longValue();
         List<Map<String, Object>> sessions = repo.findSessionsByFaculty(actor.userId());
@@ -219,7 +243,7 @@ public class FacultyService {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_RADIUS", "Allowed geofence radius must be between 10 and 500 meters.");
         }
 
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = currentIst();
         int duration = req.durationMinutes() != null ? req.durationMinutes() : 60;
         if (duration < 5 || duration > 240) {
             throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_DURATION", "Session duration must be between 5 and 240 minutes.");
@@ -336,7 +360,7 @@ public class FacultyService {
             }
             end = parseLocalTime(start).plusMinutes(req.durationMinutes()).format(TIME_FMT);
         }
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = currentIst();
         ScheduleWindow window = validateSessionSchedule(date, start, end, nowIst);
 
         String subjectId = FacultyRepository.str(s.get("subject_id"), "");
@@ -372,9 +396,18 @@ public class FacultyService {
                 newLat, newLon, newAcc, newSource, newLocTs);
 
         if ("SCHEDULED".equals(status) && !window.startDt().isAfter(nowIst)) {
-            int started = repo.updateSessionStatusConditional(id, "LIVE", List.of("SCHEDULED"));
+            Instant nowUtc = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+            String qr = generateQrToken();
+            int started = repo.activateSessionAtomic(
+                    id, List.of("SCHEDULED"),
+                    sha256Hex(qr), qr, generateManualCode(),
+                    Timestamp.from(nowUtc),
+                    Timestamp.from(nowUtc.plusSeconds(QR_ROTATION_INTERVAL_SECONDS)),
+                    Timestamp.from(nowUtc)
+            );
             if (started > 0) {
-                rotateCredentialsNow(id);
+                audit.record(null, "SESSION_AUTO_STARTED", "ATTENDANCE_SESSION", String.valueOf(s.get("session_id")),
+                        "Activated scheduled session after start time moved to <= now.");
             }
         }
         audit.record(actor, "SESSION_UPDATED", "ATTENDANCE_SESSION", String.valueOf(s.get("session_id")),
@@ -394,7 +427,7 @@ public class FacultyService {
         }
         if ("SCHEDULED".equals(status)) {
             ZonedDateTime startDt = parseSessionDateTime(s, "start_time");
-            if (startDt != null && startDt.isAfter(ZonedDateTime.now(IST))) {
+            if (startDt != null && startDt.isAfter(currentIst())) {
                 throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_NOT_STARTED",
                         "Scheduled sessions activate automatically at their scheduled start time. Edit the start time to launch earlier.");
             }
@@ -402,11 +435,18 @@ public class FacultyService {
         if (!"CREATED".equals(status) && !"SCHEDULED".equals(status)) {
             throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Only CREATED or due SCHEDULED sessions can be started.");
         }
-        int updated = repo.updateSessionStatusConditional(id, "LIVE", List.of("CREATED", "SCHEDULED"));
+        Instant nowUtc = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+        String qr = generateQrToken();
+        int updated = repo.activateSessionAtomic(
+                id, List.of("CREATED", "SCHEDULED"),
+                sha256Hex(qr), qr, generateManualCode(),
+                Timestamp.from(nowUtc),
+                Timestamp.from(nowUtc.plusSeconds(QR_ROTATION_INTERVAL_SECONDS)),
+                Timestamp.from(nowUtc)
+        );
         if (updated == 0) {
             throw new CloudApiException(HttpStatus.CONFLICT, "INVALID_STATE", "Session state changed concurrently.");
         }
-        rotateCredentialsNow(id);
         audit.record(actor, "SESSION_STARTED", "ATTENDANCE_SESSION", String.valueOf(s.get("session_id")),
                 "Started live attendance session.");
         return getSession(actor, String.valueOf(id));
@@ -427,6 +467,7 @@ public class FacultyService {
 
     @Transactional
     public Map<String, Object> closeSession(CloudUserPrincipal actor, String idOrSessionId) {
+        reconcileExpiredSessionsForFaculty(actor.userId());
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         long id = ((Number) s.get("id")).longValue();
         String sessionId = String.valueOf(s.get("session_id"));
@@ -451,6 +492,7 @@ public class FacultyService {
 
     @Transactional
     public Map<String, Object> cancelSession(CloudUserPrincipal actor, String idOrSessionId) {
+        reconcileExpiredSessionsForFaculty(actor.userId());
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         long id = ((Number) s.get("id")).longValue();
         String sessionId = String.valueOf(s.get("session_id"));
@@ -465,7 +507,7 @@ public class FacultyService {
 
     /** Authoritative lifecycle sweep for all open/scheduled sessions across all faculty. */
     public int reconcileAllOpenSessions() {
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = currentIst();
         int absentMarked = 0;
         for (Map<String, Object> row : repo.findAllOpenSessionsForReconciliation()) {
             absentMarked += reconcileSingleSession(row, nowIst);
@@ -475,7 +517,7 @@ public class FacultyService {
 
     /** Sleep/restart-safe database-backed lifecycle sweep for a faculty owner. */
     public int reconcileExpiredSessionsForFaculty(long facultyUserId) {
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = currentIst();
         int absentMarked = 0;
         for (Map<String, Object> active : repo.findActiveSessionsForFaculty(facultyUserId)) {
             absentMarked += reconcileSingleSession(active, nowIst);
@@ -494,21 +536,33 @@ public class FacultyService {
         if ("SCHEDULED".equals(status)) {
             if (endDt != null && !nowIst.isBefore(endDt)) {
                 // Entire window elapsed while backend was offline — flag for review without auto-absent!
-                int flagged = repo.updateSessionStatusConditional(id, "MISSED_REVIEW", List.of("SCHEDULED"));
-                if (flagged > 0) {
-                    audit.record(null, "SESSION_MISSED_FOR_REVIEW", "ATTENDANCE_SESSION", sessionId,
-                            "Scheduled session window elapsed before activation (no students marked absent; review required).");
-                }
-                return 0;
+                return inTxInt(() -> {
+                    int flagged = repo.updateSessionStatusConditional(id, "MISSED_REVIEW", List.of("SCHEDULED"));
+                    if (flagged > 0 && audit != null) {
+                        audit.record(null, "SESSION_MISSED_FOR_REVIEW", "ATTENDANCE_SESSION", sessionId,
+                                "Scheduled session window elapsed before activation (no students marked absent; review required).");
+                    }
+                    return 0;
+                });
             }
             if (startDt != null && !nowIst.isBefore(startDt)) {
-                int started = repo.updateSessionStatusConditional(id, "LIVE", List.of("SCHEDULED"));
-                if (started > 0) {
-                    rotateCredentialsNow(id);
-                    audit.record(null, "SESSION_AUTO_STARTED", "ATTENDANCE_SESSION", sessionId,
-                            "Automatically activated scheduled session at start time (owner userId=" + ownerId + ").");
-                }
-                return 0;
+                // Single atomic conditional UPDATE transitions SCHEDULED -> LIVE and issues QR + code together.
+                return inTxInt(() -> {
+                    Instant nowUtc = currentInstant().truncatedTo(ChronoUnit.MILLIS);
+                    String qr = generateQrToken();
+                    int started = repo.activateSessionAtomic(
+                            id, List.of("SCHEDULED"),
+                            sha256Hex(qr), qr, generateManualCode(),
+                            Timestamp.from(nowUtc),
+                            Timestamp.from(nowUtc.plusSeconds(QR_ROTATION_INTERVAL_SECONDS)),
+                            Timestamp.from(nowUtc)
+                    );
+                    if (started > 0 && audit != null) {
+                        audit.record(null, "SESSION_AUTO_STARTED", "ATTENDANCE_SESSION", sessionId,
+                                "Automatically activated scheduled session at start time (owner userId=" + ownerId + ").");
+                    }
+                    return 0;
+                });
             }
             return 0;
         }
@@ -516,19 +570,23 @@ public class FacultyService {
         if (endDt != null && !nowIst.isBefore(endDt)) {
             if ("CREATED".equals(status)) {
                 // Legacy CREATED sessions are NEVER auto-activated to LIVE; close cleanly if expired.
-                int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("CREATED"));
-                if (closed > 0) {
-                    return markAbsentIdempotently(row);
-                }
-                return 0;
+                return inTxInt(() -> {
+                    int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("CREATED"));
+                    return closed > 0 ? markAbsentIdempotently(row) : 0;
+                });
             }
             if ("LIVE".equals(status) || "ACTIVE".equals(status)) {
-                int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("LIVE", "ACTIVE"));
-                if (closed > 0) {
-                    audit.record(null, "SESSION_AUTO_CLOSED", "ATTENDANCE_SESSION", sessionId,
-                            "Automatically closed session at scheduled end time.");
-                    return markAbsentIdempotently(row);
-                }
+                return inTxInt(() -> {
+                    int closed = repo.updateSessionStatusConditional(id, "CLOSED", List.of("LIVE", "ACTIVE"));
+                    if (closed > 0) {
+                        if (audit != null) {
+                            audit.record(null, "SESSION_AUTO_CLOSED", "ATTENDANCE_SESSION", sessionId,
+                                    "Automatically closed session at scheduled end time.");
+                        }
+                        return markAbsentIdempotently(row);
+                    }
+                    return 0;
+                });
             }
         }
         return 0;
@@ -589,7 +647,7 @@ public class FacultyService {
         Map<String, Object> s = opt.get();
         String status = FacultyRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
         if (!"LIVE".equals(status) && !"ACTIVE".equals(status)) return false;
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = currentIst();
         if (isSessionNotStarted(s, nowIst) || isSessionExpired(s, nowIst) || isQrExpired(s)) return false;
         String stored = FacultyRepository.str(s.get("attendance_code"), "");
         boolean match = !stored.isEmpty() && MessageDigest.isEqual(
@@ -603,6 +661,7 @@ public class FacultyService {
     // ================= PARTICIPANTS & MANUAL CORRECTIONS =================
 
     public List<Map<String, Object>> getSessionParticipants(CloudUserPrincipal actor, String idOrSessionId) {
+        reconcileExpiredSessionsForFaculty(actor.userId());
         Map<String, Object> s = requireOwnedSession(actor, idOrSessionId);
         String sid = String.valueOf(s.get("session_id"));
         return repo.findRecordsBySessionIds(List.of(sid)).stream().map(this::mapParticipant).toList();

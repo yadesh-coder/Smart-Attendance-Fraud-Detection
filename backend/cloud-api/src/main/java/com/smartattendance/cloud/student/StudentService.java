@@ -176,6 +176,7 @@ public class StudentService {
         if (!"ACTIVE".equalsIgnoreCase(StudentRepository.str(student.get("status"), ""))) {
             return List.of();
         }
+        reconcileOpenSessions();
         List<Map<String, Object>> allSubjects = repo.findAllActiveSubjectsWithFaculty();
         if (allSubjects.isEmpty()) return List.of();
 
@@ -260,17 +261,7 @@ public class StudentService {
         if (!"ACTIVE".equalsIgnoreCase(StudentRepository.str(student.get("status"), ""))) {
             return List.of();
         }
-        List<Map<String, Object>> candidates = repo.findOpenSessionsSafe();
-        if (candidates.isEmpty()) return List.of();
-
-        // Sleep/restart-safe reconciliation across involved faculty owners
-        Set<Long> facultyIds = new HashSet<>();
-        for (Map<String, Object> c : candidates) {
-            if (c.get("faculty_user_id") instanceof Number n) facultyIds.add(n.longValue());
-        }
-        for (Long fid : facultyIds) facultyService.reconcileExpiredSessionsForFaculty(fid);
-
-        candidates = repo.findOpenSessionsSafe();
+        List<Map<String, Object>> candidates = reconcileOpenSessions();
         if (candidates.isEmpty()) return List.of();
 
         List<String> subIds = candidates.stream().map(c -> StudentRepository.str(c.get("subject_id"), "")).distinct().toList();
@@ -282,7 +273,7 @@ public class StudentService {
 
         List<String> sessionIds = candidates.stream().map(c -> StudentRepository.str(c.get("session_id"), "")).toList();
         Map<String, Map<String, Object>> myRecords = repo.findStudentRecordsMapBySessionIds(actor.userId(), sessionIds);
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = facultyService.nowIst();
 
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> s : candidates) {
@@ -315,7 +306,7 @@ public class StudentService {
                 .orElseThrow(() -> new CloudApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Attendance session not found."));
 
         String status = StudentRepository.str(s.get("status"), "").toUpperCase(Locale.ROOT);
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = facultyService.nowIst();
         if ((!"LIVE".equals(status) && !"ACTIVE".equals(status)) || isSessionExpired(s, nowIst) || isSessionFutureScheduled(s, nowIst)) {
             throw new CloudApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_LIVE", "Attendance session is closed, expired, not yet started, or cancelled.");
         }
@@ -481,7 +472,7 @@ public class StudentService {
             Map<String, Object> freshSession = repo.findSessionSafeByIdentifier(canonicalSessionId)
                     .orElseThrow(() -> new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Session is no longer available."));
             String freshSt = StudentRepository.str(freshSession.get("status"), "").toUpperCase(Locale.ROOT);
-            if ((!"LIVE".equals(freshSt) && !"ACTIVE".equals(freshSt)) || isSessionExpired(freshSession, ZonedDateTime.now(IST))) {
+            if ((!"LIVE".equals(freshSt) && !"ACTIVE".equals(freshSt)) || isSessionExpired(freshSession, facultyService.nowIst())) {
                 throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Attendance session closed or expired before completion.");
             }
 
@@ -536,6 +527,7 @@ public class StudentService {
             String status, String search, Integer page, Integer size
     ) {
         requireStudentProfile(actor);
+        reconcileOpenSessions();
         String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> filtered = getHistoryInternal(actor).stream()
                 .filter(r -> subjectId == null || subjectId.isBlank()
@@ -558,6 +550,7 @@ public class StudentService {
 
     public Map<String, Object> getHistoryById(CloudUserPrincipal actor, long recordId) {
         requireStudentProfile(actor);
+        reconcileOpenSessions();
         return getHistoryInternal(actor).stream()
                 .filter(r -> String.valueOf(recordId).equals(String.valueOf(r.get("id"))))
                 .findFirst()
@@ -566,6 +559,7 @@ public class StudentService {
 
     public Map<String, Object> getCalendarAndSummary(CloudUserPrincipal actor) {
         requireStudentProfile(actor);
+        reconcileOpenSessions();
         List<Map<String, Object>> history = getHistoryInternal(actor);
         long present = countStatus(history, "PRESENT");
         long absent = countStatus(history, "ABSENT");
@@ -643,7 +637,7 @@ public class StudentService {
             Map<String, Object> fresh = repo.findSessionSafeByIdentifier(sessionId)
                     .orElseThrow(() -> new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Session is no longer active."));
             String st = StudentRepository.str(fresh.get("status"), "").toUpperCase(Locale.ROOT);
-            if ((!"LIVE".equals(st) && !"ACTIVE".equals(st)) || isSessionExpired(fresh, ZonedDateTime.now(IST))) {
+            if ((!"LIVE".equals(st) && !"ACTIVE".equals(st)) || isSessionExpired(fresh, facultyService.nowIst())) {
                 throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Attendance session has closed or expired.");
             }
             ensureNotAlreadyFinalized(sessionId, studentUserId);
@@ -686,6 +680,17 @@ public class StudentService {
                         "Submit a valid QR token or 6-digit attendance code before evaluation."));
     }
 
+    private List<Map<String, Object>> reconcileOpenSessions() {
+        List<Map<String, Object>> candidates = repo.findOpenSessionsSafe();
+        if (candidates.isEmpty()) return List.of();
+        Set<Long> facultyIds = new HashSet<>();
+        for (Map<String, Object> c : candidates) {
+            if (c.get("faculty_user_id") instanceof Number n) facultyIds.add(n.longValue());
+        }
+        for (Long fid : facultyIds) facultyService.reconcileExpiredSessionsForFaculty(fid);
+        return repo.findOpenSessionsSafe();
+    }
+
     private Map<String, Object> reconcileAndLoadActiveSession(String idOrSessionId) {
         Map<String, Object> s = repo.findSessionSafeByIdentifier(idOrSessionId)
                 .orElseThrow(() -> new CloudApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Attendance session not found."));
@@ -698,7 +703,7 @@ public class StudentService {
         if ("CANCELLED".equals(status)) {
             throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_CANCELLED", "Attendance session was cancelled.");
         }
-        ZonedDateTime nowIst = ZonedDateTime.now(IST);
+        ZonedDateTime nowIst = facultyService.nowIst();
         if ("CLOSED".equals(status) || "EXPIRED".equals(status) || "MISSED_REVIEW".equals(status) || isSessionExpired(s, nowIst)) {
             throw new CloudApiException(HttpStatus.CONFLICT, "SESSION_EXPIRED", "Attendance session has closed or expired.");
         }
@@ -872,7 +877,7 @@ public class StudentService {
         out.put("endTime", end);
         out.put("startAt", startAt);
         out.put("endAt", endAt);
-        out.put("serverNow", Instant.now().toString());
+        out.put("serverNow", facultyService.nowUtc().toString());
         out.put("remainingSeconds", remainingSec);
         out.put("allowedRadiusMeters", s.get("allowed_radius_meters"));
         out.put("status", StudentRepository.str(s.get("status"), "LIVE"));
