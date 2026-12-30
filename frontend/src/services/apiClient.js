@@ -19,6 +19,13 @@ import {
   isProductionMode,
   isValidHttpUrl,
 } from '../utils/backendMode';
+import {
+  SESSION_EXPIRED_MESSAGE,
+  emitSessionExpired,
+  getAuthSessionGeneration,
+  isJwtExpiredClientSide,
+  shouldTriggerSessionExpiry,
+} from '../utils/authSession';
 
 const getBaseUrl = () => getApiBaseUrl();
 
@@ -828,6 +835,31 @@ async function request(
   const { signal: combinedSignal, wasTimeout, cleanup } = buildTimedSignal(options.signal, timeoutMs);
 
   const { timeoutMs: _t, signal: _s, ...fetchOptions } = options;
+  const requestToken = getToken();
+  const sessionGenAtStart = getAuthSessionGeneration();
+  const isLoginOrLogout =
+    cleanEndpoint.startsWith('/api/auth/login') || cleanEndpoint.startsWith('/api/auth/logout');
+
+  // Proactive UX check: avoid sending protected requests with an already-expired JWT.
+  if (
+    requestToken &&
+    !isLoginOrLogout &&
+    cleanEndpoint.startsWith('/api/') &&
+    isJwtExpiredClientSide(requestToken)
+  ) {
+    cleanup();
+    if (requestToken === getToken() && sessionGenAtStart === getAuthSessionGeneration()) {
+      emitSessionExpired({
+        reason: 'TOKEN_EXPIRED',
+        message: SESSION_EXPIRED_MESSAGE,
+        generation: sessionGenAtStart,
+      });
+    }
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401, {
+      code: 'TOKEN_EXPIRED',
+      sessionExpired: true,
+    });
+  }
 
   try {
     const headers = {
@@ -838,9 +870,8 @@ async function request(
       headers['Content-Type'] = 'application/json';
     }
 
-    const token = getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (requestToken) {
+      headers['Authorization'] = `Bearer ${requestToken}`;
     }
 
     const response = await fetch(url, {
@@ -894,6 +925,24 @@ async function request(
         case 429: errorMessage = responseData?.message || 'Too many requests. Please wait a moment and try again.'; break;
         case 500: errorMessage = errorMessage || 'Internal server error'; break;
         case 503: errorMessage = errorMessage || 'Service unavailable'; break;
+      }
+
+      const expiryCheck = shouldTriggerSessionExpiry({
+        endpoint: cleanEndpoint,
+        httpStatus: response.status,
+        code: responseData?.code,
+        hasToken: Boolean(requestToken),
+      });
+      if (
+        expiryCheck.expired &&
+        requestToken === getToken() &&
+        sessionGenAtStart === getAuthSessionGeneration()
+      ) {
+        emitSessionExpired({
+          reason: expiryCheck.reason,
+          message: expiryCheck.message,
+          generation: sessionGenAtStart,
+        });
       }
 
       throw new ApiError(errorMessage, response.status, responseData);

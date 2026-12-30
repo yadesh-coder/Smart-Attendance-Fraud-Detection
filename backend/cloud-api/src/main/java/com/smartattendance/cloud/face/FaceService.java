@@ -186,22 +186,32 @@ public class FaceService implements FaceVerificationProvider {
         // Load stored template (decrypt if encrypted; fail closed on key/tag failure; never log or return)
         Optional<Map<String, Object>> enrollOpt = repo.findLatestEnrollmentInternal(studentProfileId);
         List<Double> storedEmb = null;
+        boolean hasCompletedEnrollment = false;
         if (enrollOpt.isPresent()) {
             String st = FaceRepository.str(enrollOpt.get().get("status"), "").toUpperCase(Locale.ROOT);
             if ("COMPLETED".equals(st) || "REGISTERED".equals(st)) {
                 String rawStored = FaceRepository.str(enrollOpt.get().get("template_reference"), null);
-                try {
-                    String plain = crypto.unprotect(rawStored, studentProfileId);
-                    storedEmb = deserializeEmbedding(plain);
-                } catch (IllegalStateException ex) {
-                    log.error("Biometric template decryption failed for userId={}", actor.userId());
-                    syncFaceStatus(aid, actor.userId(), sid, "SERVICE_UNAVAILABLE");
-                    throw new CloudApiException(HttpStatus.SERVICE_UNAVAILABLE, "BIOMETRIC_TEMPLATE_ERROR",
-                            "Stored biometric template could not be verified securely.");
+                if (rawStored != null && !rawStored.isBlank()) {
+                    hasCompletedEnrollment = true;
+                    try {
+                        String plain = crypto.unprotect(rawStored, studentProfileId);
+                        storedEmb = deserializeEmbedding(plain);
+                    } catch (IllegalStateException ex) {
+                        log.error("Biometric template decryption failed for userId={}", actor.userId());
+                        syncFaceStatus(aid, actor.userId(), sid, "SERVICE_UNAVAILABLE");
+                        throw new CloudApiException(HttpStatus.SERVICE_UNAVAILABLE, "BIOMETRIC_TEMPLATE_ERROR",
+                                "Stored biometric template could not be verified securely.");
+                    }
                 }
             }
         }
         if (storedEmb == null || storedEmb.size() != EXPECTED_DIM) {
+            if (hasCompletedEnrollment) {
+                log.error("Stored biometric template failed format validation for userId={}", actor.userId());
+                syncFaceStatus(aid, actor.userId(), sid, "SERVICE_UNAVAILABLE");
+                throw new CloudApiException(HttpStatus.SERVICE_UNAVAILABLE, "BIOMETRIC_TEMPLATE_ERROR",
+                        "Stored biometric template is corrupted or incompatible and could not be verified.");
+            }
             syncFaceStatus(aid, actor.userId(), sid, "NOT_ENROLLED");
             return Map.of(
                     "status", "FACE_ENROLLMENT_REQUIRED",

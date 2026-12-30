@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { bumpAuthSessionGeneration } from '../utils/authSession';
 
 export const adminService = {
   // Dashboard APIs
@@ -504,6 +505,7 @@ export const adminService = {
   async changePassword(oldPassword, newPassword) {
     const res = await apiClient.put('/api/auth/password', { currentPassword: oldPassword, newPassword });
     if (res?.accessToken) {
+      bumpAuthSessionGeneration();
       localStorage.setItem('smart_attendance_token', res.accessToken);
     }
     return { success: true, message: res?.message || 'Password updated successfully.' };

@@ -264,4 +264,90 @@ class FaceIntegrationTest {
         assertEquals(1.0, FaceService.computeCosineSimilarity(aliceEmb, aliceEmb), 1e-6);
         assertEquals(0.0, FaceService.computeCosineSimilarity(aliceEmb, otherEmb), 1e-6);
     }
+
+    @Test
+    void phase5j7_distinguishesFaceErrorsCorruptTemplateAuthExpiryAndThresholdBehavior() throws Exception {
+        String tok = login();
+        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Kolkata"));
+        String date = now.toLocalDate().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
+        String end = now.toLocalTime().isAfter(LocalTime.of(23, 0)) ? "23:59" : now.toLocalTime().plusMinutes(30).format(DateTimeFormatter.ofPattern("HH:mm"));
+        jdbc.update("INSERT INTO prod_attendance_db.attendance_sessions (created_at, updated_at, session_id, subject_id, subject_code, subject_name, faculty_user_id, session_date, start_time, end_time, status) " +
+                "VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'S-5J7', 'SUB-1', 'CS101', 'Algorithms', 99, ?, '00:00', ?, 'LIVE')", date, end);
+        jdbc.update("INSERT INTO prod_attendance_db.attendance_verification_attempts (attempt_id, session_id, student_user_id, qr_status, face_status, location_status, device_status, overall_status, created_at, updated_at) " +
+                "VALUES ('ATT-5J7', 'S-5J7', 1, 'QR_VALID', 'NOT_AVAILABLE', 'NOT_AVAILABLE', 'NOT_AVAILABLE', 'PENDING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
+
+        // 1. Missing enrollment -> FACE_ENROLLMENT_REQUIRED
+        mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FACE_ENROLLMENT_REQUIRED"))
+                .andExpect(jsonPath("$.verified").value(false));
+
+        // 2. Unauthenticated request -> 401
+        mvc.perform(post("/api/student/face/verify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isUnauthorized());
+
+        // 3. Enroll encrypted enc:v1 template, verify borderline 0.72 similarity rejected at 0.82
+        List<Double> base = unitVec(1.0, 0.0);
+        MOCK_RESPONSE.set(okJson(base));
+        mvc.perform(post("/api/student/face/enroll").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"frame\":\"" + validB64 + "\"}"))
+                .andExpect(status().isOk());
+        String storedFmt = jdbc.queryForObject("SELECT template_reference FROM prod_attendance_student_db.face_enrollments ORDER BY id DESC LIMIT 1", String.class);
+        assertNotNull(storedFmt);
+        assertTrue(storedFmt.startsWith("enc:v1:"));
+
+        // Construct unit vector with cosine similarity ~0.72 against (1, 0)
+        double simTarget = 0.72;
+        List<Double> realRangeEmb = unitVec(simTarget, Math.sqrt(1.0 - simTarget * simTarget));
+        MOCK_RESPONSE.set(okJson(realRangeEmb));
+        mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FACE_MISMATCH"))
+                .andExpect(jsonPath("$.similarity").value(0.72))
+                .andExpect(jsonPath("$.threshold").value(0.82));
+
+        // 4. FACE_NOT_DETECTED / MULTIPLE_FACES_DETECTED / FACE_POOR_QUALITY preserved accurately
+        for (String st : List.of("FACE_NOT_DETECTED", "MULTIPLE_FACES_DETECTED", "FACE_POOR_QUALITY")) {
+            MOCK_RESPONSE.set(MAPPER.writeValueAsString(Map.of("verified", false, "status", st, "facesDetected", 0, "message", st)));
+            mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value(st))
+                    .andExpect(jsonPath("$.verified").value(false));
+        }
+
+        // 5. ML HTTP 503 -> 503 VERIFICATION_UNAVAILABLE
+        MOCK_STATUS.set(503);
+        MOCK_RESPONSE.set("{\"status\":\"MODEL_UNAVAILABLE\"}");
+        mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("VERIFICATION_UNAVAILABLE"));
+        MOCK_STATUS.set(200);
+
+        // 6. Tampered enc:v1 ciphertext -> 503 BIOMETRIC_TEMPLATE_ERROR (NOT FACE_MISMATCH)
+        jdbc.update("UPDATE prod_attendance_student_db.face_enrollments SET template_reference='enc:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'");
+        mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIOMETRIC_TEMPLATE_ERROR"));
+
+        // 7. Corrupt non-encrypted template on COMPLETED row -> 503 BIOMETRIC_TEMPLATE_ERROR (NOT FACE_ENROLLMENT_REQUIRED)
+        jdbc.update("UPDATE prod_attendance_student_db.face_enrollments SET template_reference='[1.0,0.0]'");
+        mvc.perform(post("/api/student/face/verify").header("Authorization", "Bearer " + tok)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("frame", validB64, "sessionId", "S-5J7", "attemptId", "ATT-5J7"))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIOMETRIC_TEMPLATE_ERROR"));
+    }
 }

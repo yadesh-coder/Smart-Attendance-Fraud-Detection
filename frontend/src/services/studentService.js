@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { bumpAuthSessionGeneration } from '../utils/authSession';
 
 export const studentService = {
   async getStudentProfile(options = {}) {
@@ -140,6 +141,7 @@ export const studentService = {
     try {
       const res = await apiClient.put('/api/auth/password', { currentPassword, newPassword });
       if (res?.accessToken) {
+        bumpAuthSessionGeneration();
         localStorage.setItem('smart_attendance_token', res.accessToken);
       }
       return { success: true, message: res.message || 'Password updated successfully' };

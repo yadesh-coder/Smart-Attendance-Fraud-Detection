@@ -150,3 +150,67 @@ def test_real_isolation_forest_stateless_predict_and_readiness():
     assert body["modelStatus"] == "LOADED"
     assert body["anomalyLabel"] in ("NORMAL", "ANOMALOUS")
     assert isinstance(body["anomalyScore"], (int, float))
+
+
+def test_poor_lighting_and_blur_return_face_poor_quality():
+    import cv2
+
+    class _DummyApp:
+        def get(self, _img):
+            raise AssertionError("Detector should not be called on rejected quality frame")
+
+    def _post_img(arr):
+        ok, buf = cv2.imencode(".jpg", arr)
+        assert ok
+        b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+        return client.post("/api/ml/face/embedding", headers=AUTH, json={"image": b64})
+
+    with patch.object(FaceEngine, "_loaded", True), patch.object(FaceEngine, "_app", _DummyApp()):
+        dark = np.full((300, 300, 3), 5, dtype=np.uint8)
+        assert _post_img(dark).json()["status"] == "FACE_POOR_QUALITY"
+
+        over = np.full((300, 300, 3), 253, dtype=np.uint8)
+        assert _post_img(over).json()["status"] == "FACE_POOR_QUALITY"
+
+        # Uniform grey frame -> Laplacian variance ~0 (severe blur)
+        blur = np.full((300, 300, 3), 128, dtype=np.uint8)
+        assert _post_img(blur).json()["status"] == "FACE_POOR_QUALITY"
+
+
+def test_real_models_same_vs_different_person_and_angle_consistency():
+    import cv2
+    from pathlib import Path
+
+    synth = Path(__file__).resolve().parents[3]
+    # Uses optional local env override only if explicitly provided; skips cleanly in CI without model weights
+    env_synth = os.getenv("TEST_SYNTH_FACE_DIR", "")
+    if not env_synth or not Path(env_synth).is_dir() or not FaceEngine.load_models():
+        pytest.skip("Optional real buffalo_sc evaluation fixtures/models not configured")
+
+    def _embed(img_arr):
+        canvas = np.full((280, 280, 3), 135, dtype=np.uint8)
+        h, w = img_arr.shape[:2]
+        y0, x0 = (280 - h) // 2, (280 - w) // 2
+        canvas[y0:y0 + h, x0:x0 + w] = img_arr
+        ok, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+        assert ok
+        res = FaceEngine.extract_embedding(buf.tobytes())
+        return res
+
+    dirs = sorted(p for p in Path(env_synth).iterdir() if p.is_dir())
+    if len(dirs) < 2:
+        pytest.skip("Need >=2 identities in TEST_SYNTH_FACE_DIR")
+    a0 = _embed(cv2.imread(str(sorted(dirs[0].glob("*.png"))[0])))
+    a_rot_img = cv2.imread(str(sorted(dirs[0].glob("*.png"))[0]))
+    m = cv2.getRotationMatrix2D((a_rot_img.shape[1] / 2, a_rot_img.shape[0] / 2), 12, 1.0)
+    a_rot = _embed(cv2.warpAffine(a_rot_img, m, (a_rot_img.shape[1], a_rot_img.shape[0]), borderValue=(135, 135, 135)))
+    b0 = _embed(cv2.imread(str(sorted(dirs[1].glob("*.png"))[0])))
+    assert a0["status"] == "OK" and a_rot["status"] == "OK" and b0["status"] == "OK"
+
+    # Same person identical & mild angle >> different person
+    sim_same = FaceEngine.compute_cosine_similarity(a0["embedding"], a0["embedding"])
+    sim_angle = FaceEngine.compute_cosine_similarity(a0["embedding"], a_rot["embedding"])
+    sim_diff = FaceEngine.compute_cosine_similarity(a0["embedding"], b0["embedding"])
+    assert sim_same > 0.999
+    assert sim_angle > sim_diff + 0.30
+    assert sim_diff < 0.35

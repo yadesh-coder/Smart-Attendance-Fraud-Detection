@@ -96,55 +96,98 @@ const FaceVerificationPageInner = () => {
 
         // Proceed seamlessly to Location Verification step
         navigate('/student/verification/location');
-      } else if ((result.rawStatus) === 'SERVICE_UNAVAILABLE') {
-        setError(result.statusMessage || 'ML face recognition service is currently unavailable. Please ensure ML service is running.');
+      } else if (result.rawStatus === 'AUTHENTICATION_ERROR') {
+        setError(result.statusMessage || 'Your session has expired. Please sign in again to continue verification.');
         updateStepData({
           faceVerified: false,
-          faceStatus: 'FAILED',
+          faceStatus: 'NOT_AVAILABLE',
+          rawFaceStatus: 'AUTHENTICATION_ERROR',
+        });
+      } else if (result.rawStatus === 'NETWORK_ERROR') {
+        setError(result.statusMessage || 'Unable to reach the verification server. Check your internet connection and try again.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'NOT_AVAILABLE',
+          rawFaceStatus: 'NETWORK_ERROR',
+        });
+      } else if (result.rawStatus === 'BIOMETRIC_TEMPLATE_ERROR') {
+        setError(result.statusMessage || 'Your stored biometric template could not be verified securely. Please contact an administrator.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'NOT_AVAILABLE',
+          rawFaceStatus: 'BIOMETRIC_TEMPLATE_ERROR',
+        });
+      } else if (result.rawStatus === 'SERVICE_UNAVAILABLE') {
+        setError(result.statusMessage || 'Face recognition service is temporarily unavailable. Attendance was not marked—please retry shortly.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'NOT_AVAILABLE',
           rawFaceStatus: 'SERVICE_UNAVAILABLE',
         });
-      } else if ((result.rawStatus) === 'FACE_NOT_DETECTED') {
+      } else if (result.rawStatus === 'FACE_ENROLLMENT_REQUIRED') {
+        setError(result.statusMessage || 'First-time face biometric enrollment is required before attendance verification. Please complete biometric setup in your profile.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'NOT_AVAILABLE',
+          rawFaceStatus: 'FACE_ENROLLMENT_REQUIRED',
+        });
+      } else if (result.rawStatus === 'FACE_NOT_DETECTED') {
         setError(result.statusMessage || 'No human face detected in camera frame. Please align your face inside the camera guide.');
         updateStepData({
           faceVerified: false,
           faceStatus: 'FAILED',
           rawFaceStatus: 'FACE_NOT_DETECTED',
         });
-      } else if ((result.rawStatus) === 'MULTIPLE_FACES_DETECTED') {
+      } else if (result.rawStatus === 'MULTIPLE_FACES_DETECTED') {
         setError(result.statusMessage || 'Multiple faces detected in camera frame. Please ensure only your face is visible.');
         updateStepData({
           faceVerified: false,
           faceStatus: 'FAILED',
           rawFaceStatus: 'MULTIPLE_FACES_DETECTED',
         });
-      } else if ((result.rawStatus) === 'FACE_ENROLLMENT_REQUIRED') {
-        setError('First-time face biometric enrollment is required before attendance verification. Please complete biometric setup in your profile.');
+      } else if (result.rawStatus === 'FACE_POOR_QUALITY') {
+        setError(result.statusMessage || 'Image quality is too low (lighting, blur, or face distance). Please retake in even lighting.');
         updateStepData({
           faceVerified: false,
           faceStatus: 'FAILED',
-          rawFaceStatus: 'FACE_ENROLLMENT_REQUIRED',
+          rawFaceStatus: 'FACE_POOR_QUALITY',
         });
-      } else if (result.status === 'SUSPICIOUS') {
+      } else if (result.rawStatus === 'FACE_INVALID') {
+        setError(result.statusMessage || 'Captured image frame could not be processed. Please retake the photo.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'FAILED',
+          rawFaceStatus: 'FACE_INVALID',
+        });
+      } else if (result.status === 'SUSPICIOUS' && result.rawStatus === 'FACE_MISMATCH') {
         setSuspiciousMessage(result.statusMessage || 'Face verification requires additional review.');
         updateStepData({
           faceVerified: false,
           faceStatus: 'SUSPICIOUS',
-          rawFaceStatus: result.rawStatus || 'FACE_MISMATCH',
+          rawFaceStatus: 'FACE_MISMATCH',
         });
-      } else {
+      } else if (result.rawStatus === 'FACE_MISMATCH') {
         setError(result.statusMessage || 'Submitted face does not match stored student enrollment.');
         updateStepData({
           faceVerified: false,
           faceStatus: 'FAILED',
-          rawFaceStatus: result.rawStatus || 'FACE_MISMATCH',
+          rawFaceStatus: 'FACE_MISMATCH',
+        });
+      } else {
+        setError(result.statusMessage || 'Face verification could not be completed. Please try again.');
+        updateStepData({
+          faceVerified: false,
+          faceStatus: 'NOT_AVAILABLE',
+          rawFaceStatus: 'SERVICE_UNAVAILABLE',
         });
       }
     } catch (err) {
-      setError(err?.message || 'Face verification service error.');
+      const fallbackRaw = err?.name === 'TypeError' ? 'NETWORK_ERROR' : 'SERVICE_UNAVAILABLE';
+      setError(err?.message || 'Face verification service error. Please try again.');
       updateStepData({
         faceVerified: false,
-        faceStatus: 'FAILED',
-        rawFaceStatus: 'FACE_MISMATCH',
+        faceStatus: 'NOT_AVAILABLE',
+        rawFaceStatus: fallbackRaw,
       });
     } finally {
       setIsProcessing(false);

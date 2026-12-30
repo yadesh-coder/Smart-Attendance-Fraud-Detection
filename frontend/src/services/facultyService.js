@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { bumpAuthSessionGeneration } from '../utils/authSession';
 import { isProductionMode } from '../utils/backendMode';
 
 export const facultyService = {
@@ -566,6 +567,7 @@ export const facultyService = {
   async changePassword(currentPassword, newPassword) {
     const res = await apiClient.put('/api/auth/password', { currentPassword, newPassword });
     if (res?.accessToken) {
+      bumpAuthSessionGeneration();
       localStorage.setItem('smart_attendance_token', res.accessToken);
     }
     return true;

@@ -10,19 +10,20 @@ A full-stack academic attendance platform built with **Java (Spring Boot)**, **R
 [![TiDB](https://img.shields.io/badge/TiDB%20Cloud-MySQL%208.0-E30C34)](#database-architecture)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Live Demo & Deployment Status
+## Live Deployment Status
 
 | Resource | Details |
 | :--- | :--- |
-| **Live Website (Read-Only Demo)** | [smart-attendance-fraud-detection.pages.dev](https://smart-attendance-fraud-detection.pages.dev/) |
-| **Demo Login** | [smart-attendance-fraud-detection.pages.dev/login](https://smart-attendance-fraud-detection.pages.dev/login) |
-| **Demo Backend Health** | [demo-service /api/health](https://demo-service-production-3c8fa94a.up.railway.app/api/health) · [Readiness (/api/ready)](https://demo-service-production-3c8fa94a.up.railway.app/api/ready) |
+| **Production Website** | [smart-attendance-fraud-detection.pages.dev](https://smart-attendance-fraud-detection.pages.dev/) |
+| **Login** | [smart-attendance-fraud-detection.pages.dev/login](https://smart-attendance-fraud-detection.pages.dev/login) |
+| **Production API Health** | [cloud-api /api/health](https://cloud-api-production-86755143.up.railway.app/api/health) · [Readiness (/api/ready)](https://cloud-api-production-86755143.up.railway.app/api/ready) |
+| **Read-Only Demo API Health** | [demo-service /api/health](https://demo-service-production-3c8fa94a.up.railway.app/api/health) · [Readiness (/api/ready)](https://demo-service-production-3c8fa94a.up.railway.app/api/ready) |
 
 | Environment | Status | Details |
 | :--- | :--- | :--- |
-| **Hosted Read-Only Demo** | **Live** | Cloudflare Pages frontend (`cloud_demo` mode) connected to Railway `backend/demo-service` over sanitized read-only views of synthetic demo data. Write operations, camera/biometric capture, and live GPS checks are intentionally restricted. |
-| **Full Persistent Application** | **Verified in Isolated Testing** | `backend/cloud-api`, `backend/cloud-ml`, and `frontend` (`production` mode) verified against isolated TiDB Cloud schemas, including physical Android end-to-end attendance (`QR`, `Face`, `GPS`, `Device`, fraud rules, ML scoring), automatic session closure, and restart-durable JWT logout revocation. |
-| **Permanent Production Hosting** | **Pending Deployment** | `backend/cloud-api` and `backend/cloud-ml` are Docker-ready but **not yet deployed** to public production hosting. Applying `V3__add_revoked_tokens.sql` to the production auth schema is required before launch. |
+| **Persistent Production App** | **Live** | Cloudflare Pages frontend (`production` mode) connected to Railway `backend/cloud-api` and private Railway `backend/cloud-ml` (no public domain; persistent model volume at `/models`), backed by 8 isolated `prod_attendance_*` TiDB Cloud schemas (`21` tables including `V3` `revoked_tokens`). |
+| **Read-Only Demo Service** | **Live (Preserved)** | Railway `backend/demo-service` remains deployed separately over sanitized read-only views of synthetic `demo_*` data. |
+| **Original 11-Service Architecture** | **Preserved Locally** | Complete Eureka + API Gateway + 8 domain services + Python ML service retained under `backend/` for local academic and architectural reference. |
 
 No personal emails, credentials, database secrets, JWT secrets, or biometric templates are published in this repository.
 
@@ -82,7 +83,7 @@ All captures use synthetic demonstration accounts with no personal emails, crede
 | **Machine Learning** | Python 3.11+, FastAPI, InsightFace (`buffalo_sc` / ArcFace), ONNX Runtime (CPU), Scikit-learn, Isolation Forest |
 | **Database** | TiDB Cloud Starter (MySQL 8.0-compatible, TLS `VERIFY_IDENTITY`), MySQL 8.0, H2 (automated tests) |
 | **Security** | JWT (`jjwt`), durable `revoked_tokens` (`jti` SHA-256 hashes), BCrypt(10), RBAC, AES-256-GCM biometric encryption, SHA-256 device binding, `X-Service-Secret` ML auth |
-| **Deployment** | Cloudflare Pages (frontend), Railway (read-only `demo-service`), Dockerfiles prepared for `cloud-api` and `cloud-ml` |
+| **Deployment** | Cloudflare Pages (frontend), Railway (`cloud-api`, private `cloud-ml`, preserved `demo-service`), TiDB Cloud |
 | **Tooling** | Git, GitHub, Maven, npm, pytest |
 
 ## System Architecture
@@ -98,13 +99,13 @@ flowchart TB
     Browser["User Browser (Desktop / Mobile)"]
     CFP["Cloudflare Pages<br/>React + Vite Frontend"]
 
-    subgraph CloudDemo["Hosted Read-Only Demo (Live)"]
+    subgraph CloudDemo["Read-Only Demo Service (Preserved on Railway)"]
         DemoSvc["demo-service (Railway)<br/>Spring Boot + Spring JDBC"]
     end
 
-    subgraph CloudProd["Persistent Cloud Backend (Testing-Verified, Deploy Pending)"]
-        CloudAPI["cloud-api<br/>Spring Boot + Spring JDBC + Scheduler"]
-        CloudML["cloud-ml (FastAPI)<br/>SCRFD + ArcFace + IsolationForest"]
+    subgraph CloudProd["Persistent Production Backend (Live on Railway)"]
+        CloudAPI["cloud-api (Railway)<br/>Spring Boot + Spring JDBC + Startup Reconciler"]
+        CloudML["cloud-ml (Railway Private)<br/>SCRFD + ArcFace + IsolationForest"]
     end
 
     subgraph FullLocal["Original 11-Service Microservices (Preserved)"]
@@ -115,18 +116,18 @@ flowchart TB
     TiDB[("TiDB Cloud Starter<br/>TLS VERIFY_IDENTITY<br/>Isolated schema prefixes")]
 
     Browser --> CFP
-    CFP -->|"cloud_demo mode"| DemoSvc -->|"read-only views"| TiDB
-    CFP -.->|"production mode"| CloudAPI -->|"least-privilege RW"| TiDB
-    CloudAPI -->|"X-Service-Secret"| CloudML
+    CFP -->|"production mode"| CloudAPI -->|"least-privilege RW"| TiDB
+    CloudAPI -->|"Private HTTP + X-Service-Secret"| CloudML
+    CFP -.->|"cloud_demo mode"| DemoSvc -->|"read-only views"| TiDB
     CFP -.->|"local microservices"| GW --> Core --> TiDB
 ```
 
 | Module | Purpose | Status |
 | :--- | :--- | :--- |
-| `frontend/` | React + Vite SPA (`development`, `public`, `cloud_demo`, `production` build modes) | Deployed (`cloud_demo` mode) |
-| `backend/demo-service/` | Read-only demo backend over sanitized synthetic views | Deployed (Railway) |
-| `backend/cloud-api/` | Consolidated persistent API (Auth, Admin CRUD, Faculty, Student, Scheduler, Device, Location, Face, Fraud `R1`–`R9`, CSV export, Health) | Verified in isolated testing (deploy pending) |
-| `backend/cloud-ml/` | Stateless CPU-only FastAPI inference (`buffalo_sc` + Isolation Forest, `X-Service-Secret` protected) | Verified in isolated testing (deploy pending) |
+| `frontend/` | React + Vite SPA (`development`, `public`, `cloud_demo`, `production` build modes) | Deployed (`production` mode) |
+| `backend/cloud-api/` | Consolidated persistent API (Auth, Admin CRUD, Faculty, Student, Scheduler, Device, Location, Face, Fraud `R1`–`R9`, CSV export, Health) | Deployed (Railway) |
+| `backend/cloud-ml/` | Stateless CPU-only FastAPI inference (`buffalo_sc` + Isolation Forest, private networking + `X-Service-Secret`) | Deployed (Railway Private) |
+| `backend/demo-service/` | Read-only demo backend over sanitized synthetic views | Deployed (Railway, preserved) |
 | `backend/*-service/` (11) | Original Eureka + Gateway + domain microservices | Preserved |
 
 ## Attendance Verification Workflow
@@ -134,7 +135,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     A["Faculty Schedules or<br/>Launches Session (IST)"] --> B["60s Rotating QR or<br/>6-Digit Manual Code"]
-    B --> C["Face Match<br/>(ArcFace >= 0.82)"]
+    B --> C["Face Match<br/>(ArcFace >= DB Threshold)"]
     C --> D["GPS Geofence<br/>(Haversine, Dist/Acc Only)"]
     D --> E["Device Binding<br/>(SHA-256 Deduplicated)"]
     E --> F["Fraud Rules<br/>(R1–R9)"]
@@ -145,7 +146,7 @@ flowchart LR
 
 ### Verification Controls
 - **Dynamic QR Rotation:** Generated on session activation with a server-controlled 60-second interval; previous tokens become invalid upon rotation; polling or refreshing never triggers premature rotation.
-- **Face Recognition:** Matches live capture against the student's AES-256-GCM-encrypted 512-D ArcFace embedding at the configured threshold (`0.82`, preserved pending calibration policy approval).
+- **Face Recognition:** Matches live capture against the student's AES-256-GCM-encrypted 512-D ArcFace embedding using the live database-configured `faceRecognitionThreshold` (`0.50`–`0.99`, read on every verification without restart; fallback `0.82` only if unavailable).
 - **GPS Geofencing:** Computes Haversine distance against the session reference coordinates server-side with accuracy validation (`<= 200 m`) and retryable `LOCATION_UNCERTAIN` handling. Raw student coordinates are never stored or returned.
 - **Device Verification:** Hashes 8 canonical browser attributes (`dev_v1_`) and prevents silent re-enrollment without an audited Administrator reset. Redundant success logs for the same attempt are suppressed while mismatches and legitimate retries remain audited.
 
@@ -268,17 +269,17 @@ Copy the appropriate `.env.example` locally and supply secrets at runtime — ne
 - `backend/cloud-ml/.env.example` — `INTERNAL_SERVICE_SECRET`, `INSIGHTFACE_HOME`, `IF_MODEL_PATH`, `OMP_NUM_THREADS=1`
 - `backend/demo-service/.env.example` — read-only demonstration connection settings
 
-### Required Security Migration (Before Production Launch)
+### Database Migration Status
 
-Apply [`V3__add_revoked_tokens.sql`](backend/cloud-api/src/main/resources/db/migration/V3__add_revoked_tokens.sql) to the target `attendance_auth_db` schema and grant `SELECT, INSERT, DELETE` on `revoked_tokens` to the application database user.
+[`V3__add_revoked_tokens.sql`](backend/cloud-api/src/main/resources/db/migration/V3__add_revoked_tokens.sql) is applied to the production `attendance_auth_db` schema (`SELECT, INSERT, DELETE` grants). New deployments must apply this migration to their target auth schema before launch.
 
 ## Testing & Verified Results
 
 | Suite / Check | Result | Scope |
 | :--- | :--- | :--- |
-| `backend/cloud-api` (`mvn test package`) | **55 / 55 passed** | Auth, RBAC, Admin CRUD, Faculty scheduling & auto-close, Student flow, Device/GPS, AES-256-GCM, Fraud `R1`–`R9`, TiDB `LocalDateTime` cutoff, 60s QR rotation, ML contextual features, device log dedup, closed-session totals |
-| `backend/demo-service` (`mvn test`) | **18 / 18 passed** | Schema isolation, read-only enforcement, JWT handling, DB unavailability fallback |
-| `backend/cloud-ml` (`pytest`) | **7 / 7 passed** | Internal secret auth, payload validation, model readiness & inference contract (2 Starlette deprecation warnings) |
+| `backend/cloud-api` (`mvn test`) | **69 / 69 passed** | Auth, RBAC, Admin CRUD, Faculty scheduling & auto-close, Student flow, Device/GPS, AES-256-GCM, Fraud `R1`–`R9`, TiDB `LocalDateTime` cutoff, 60s QR rotation, sleep/cold-start reconciliation, Railway private networking, dynamic face threshold calibration |
+| `backend/demo-service` (`mvn clean test package`) | **18 / 18 passed** | Schema isolation, read-only enforcement, JWT handling, DB unavailability fallback |
+| `backend/cloud-ml` (`pytest`) | **9 / 9 passed** | Internal secret auth, payload validation, model readiness & real `buffalo_sc` inference regression tests (3 deprecation warnings) |
 | Frontend Vite builds | **4 / 4 modes passed** | `development`, `production`, `public`, `cloud_demo` |
 | Durable JWT logout (live TiDB + restart) | **PASS** | Two distinct sessions created; session 1 logged out (`401`), `jti` SHA-256 hash persisted in `revoked_tokens`, `cloud-api` restarted, session 1 stayed `401`, session 2 stayed `200`, no in-memory fallback warnings |
 | Physical Android end-to-end check-in | **Verified in testing env** | Real QR scan → face match → GPS geofence → device binding → `R1`–`R9` + Isolation Forest → `PRESENT` / `SAFE`, plus automatic scheduled closure clearing QR and manual code |
@@ -286,10 +287,10 @@ Apply [`V3__add_revoked_tokens.sql`](backend/cloud-api/src/main/resources/db/mig
 ## Known Limitations
 
 - **No liveness / anti-spoofing model** (`livenessSupported=false`); InsightFace `buffalo_sc` model weights are licensed for non-commercial research use only.
-- **Face recognition threshold (`0.82`) calibration:** Retained unchanged pending explicit policy decision; controlled synthetic DigiFace-1M evaluation showed very low genuine acceptance at `0.82` despite successful personal device check-ins.
+- **Sleep-compatible scheduling (`CLOUD_SCHEDULER_ENABLED=false`):** In Railway production with Serverless app sleeping enabled, periodic background polling is disabled; `SessionStartupReconciler` and request-time guards reconcile `SCHEDULED` → `LIVE` → `CLOSED` / `MISSED_REVIEW` on wake or API activity rather than continuously while asleep.
+- **Face recognition threshold calibration:** Institutional accuracy/FAR/FRR guarantees cannot be claimed from limited synthetic and single-device captures; the active DB-backed threshold should be reviewed before broad rollout.
 - **Synthetic Isolation Forest training data:** Model weights are trained on synthetic feature distributions; no institutional accuracy, precision, or recall claims are made.
-- **Production deployment pending:** `backend/cloud-api` and `backend/cloud-ml` have not yet been deployed to public production hosting, and Linux container RSS limits remain unverified locally.
-- **Legacy `qrCodeValiditySeconds` preference row:** Backend enforces the authoritative 60-second rotation interval; existing databases holding `30` should synchronize the stored setting row to `60` during deployment.
+- **Unsupported preference rows:** Admin settings for session timeout, email notifications, and proxy appeal workflows are not yet implemented; only default geofence radius, face recognition threshold, and authoritative 60-second QR validity are active.
 
 ## Documentation
 

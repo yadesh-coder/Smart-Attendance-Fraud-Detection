@@ -65,10 +65,11 @@ export const SystemSettings = () => {
     setSaving(true);
     setSaveError(null);
     try {
-      const { effectiveQrRotationSeconds, storedQrCodeValiditySeconds, ...savePayload } = settings;
+      // Persist only implemented mutable settings; unsupported preferences stay read-only and excluded.
       const updated = await adminService.updateSystemSettings({
-        ...savePayload,
-        qrCodeValiditySeconds: effectiveQrRotationSeconds ?? 60,
+        geoFencingRadiusMeters: settings.geoFencingRadiusMeters,
+        faceRecognitionThreshold: settings.faceRecognitionThreshold,
+        qrCodeValiditySeconds: settings.effectiveQrRotationSeconds ?? 60,
       });
       if (updated) {
         setSettings({
@@ -83,9 +84,9 @@ export const SystemSettings = () => {
           version: updated.version ?? 0,
         });
       }
-      addToast('success', 'Settings Saved', 'System preferences and security parameters persisted successfully.');
+      addToast('success', 'Settings Saved', 'Active runtime settings saved and persisted successfully.');
     } catch (err) {
-      const msg = err?.message || err?.response?.data?.message || 'Failed to update settings.';
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Failed to update settings.';
       setSaveError(msg);
       addToast('error', 'Save Error', msg);
     } finally {
@@ -115,7 +116,7 @@ export const SystemSettings = () => {
       )}
 
       <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 text-xs">
-        <strong>Enforcement Status:</strong> Geofence radius is used as the default for new sessions when faculty do not specify a custom radius (explicit session radii and existing sessions remain unchanged). Face threshold (0.82) and mandatory device verification remain fixed pending policy approval. Appeal and email notification workflows are not yet implemented.
+        <strong>Enforcement Status:</strong> Default geofence radius applies to new sessions when faculty omit a custom radius (existing sessions keep their saved radius). Minimum facial match score ratio (0.50–0.99) is read live from the database on every face verification without restart. Dynamic QR rotation is fixed at 60 seconds and device verification remains mandatory. Session timeout, email notifications, and proxy appeal workflows are not yet implemented.
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
@@ -167,7 +168,7 @@ export const SystemSettings = () => {
             />
 
             <FormInput
-              label="Minimum Facial Match Score Ratio (0.50 to 0.99 — Policy Approval Required)"
+              label="Minimum Facial Match Score Ratio (0.50 to 0.99 — Live Runtime Policy)"
               type="number"
               step="0.01"
               min="0.50"
@@ -176,7 +177,7 @@ export const SystemSettings = () => {
               onChange={(e) =>
                 setSettings({ ...settings, faceRecognitionThreshold: Number(e.target.value) })
               }
-              helperText="Persisted preference. Runtime face-service safely enforces 0.82 until an authorized policy change is approved."
+              helperText="Enforced live by cloud-api on every face verification without restart (validated range: 0.50–0.99; fallback 0.82 only if database row is unavailable)."
             />
 
             <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs">

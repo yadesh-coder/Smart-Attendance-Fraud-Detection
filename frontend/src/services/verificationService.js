@@ -1,6 +1,94 @@
 import { apiClient } from './apiClient';
 import { isProductionMode } from '../utils/backendMode';
 
+const NON_RETRY_FACE_STATUSES = new Set([
+  'FACE_ENROLLMENT_REQUIRED',
+  'BIOMETRIC_TEMPLATE_ERROR',
+  'SERVICE_UNAVAILABLE',
+  'NETWORK_ERROR',
+  'AUTHENTICATION_ERROR',
+]);
+
+const KNOWN_FACE_FAILURE_STATUSES = new Set([
+  'FACE_MISMATCH',
+  'FACE_NOT_DETECTED',
+  'MULTIPLE_FACES_DETECTED',
+  'FACE_POOR_QUALITY',
+  'FACE_INVALID',
+  'FACE_ENROLLMENT_REQUIRED',
+  'BIOMETRIC_TEMPLATE_ERROR',
+  'SERVICE_UNAVAILABLE',
+  'NETWORK_ERROR',
+  'AUTHENTICATION_ERROR',
+]);
+
+export function classifyFaceVerificationError(err) {
+  const data = err?.data || err?.response?.data || null;
+  const httpStatus = err?.status ?? err?.response?.status ?? null;
+  const rawCode = String(data?.code || (typeof data?.status === 'string' ? data.status : '') || '').trim().toUpperCase();
+  const msg = data?.message || err?.message || 'Face verification service is temporarily unavailable.';
+
+  if (httpStatus === 401 || rawCode === 'UNAUTHORIZED' || rawCode === 'TOKEN_EXPIRED' || rawCode === 'TOKEN_REVOKED') {
+    return {
+      isMatch: false,
+      status: 'NOT_AVAILABLE',
+      rawStatus: 'AUTHENTICATION_ERROR',
+      httpStatus,
+      confidenceScore: null,
+      statusMessage: msg || 'Your session has expired. Please sign in again.',
+    };
+  }
+  if (rawCode === 'BIOMETRIC_TEMPLATE_ERROR' || rawCode === 'BIOMETRIC_ENCRYPTION_REQUIRED') {
+    return {
+      isMatch: false,
+      status: 'NOT_AVAILABLE',
+      rawStatus: 'BIOMETRIC_TEMPLATE_ERROR',
+      httpStatus,
+      confidenceScore: null,
+      statusMessage: msg || 'Stored biometric template could not be verified securely.',
+    };
+  }
+  if (rawCode === 'FACE_ENROLLMENT_REQUIRED') {
+    return {
+      isMatch: false,
+      status: 'NOT_AVAILABLE',
+      rawStatus: 'FACE_ENROLLMENT_REQUIRED',
+      httpStatus,
+      confidenceScore: null,
+      statusMessage: msg || 'Complete face biometric enrollment before verification.',
+    };
+  }
+  if (['FACE_NOT_DETECTED', 'MULTIPLE_FACES_DETECTED', 'FACE_POOR_QUALITY', 'FACE_INVALID'].includes(rawCode)) {
+    return {
+      isMatch: false,
+      status: 'FAILED',
+      rawStatus: rawCode,
+      httpStatus,
+      confidenceScore: null,
+      statusMessage: msg,
+    };
+  }
+  if (data?.backendUnavailable === true || httpStatus === 0 || err?.name === 'TypeError') {
+    return {
+      isMatch: false,
+      status: 'NOT_AVAILABLE',
+      rawStatus: 'NETWORK_ERROR',
+      httpStatus,
+      confidenceScore: null,
+      statusMessage: msg || 'Network error while reaching the verification server. Please check your connection and retry.',
+    };
+  }
+  // Timeouts, 5xx, ML/DB unavailability, or any unexpected error MUST NOT be mislabelled as FACE_MISMATCH.
+  return {
+    isMatch: false,
+    status: 'NOT_AVAILABLE',
+    rawStatus: 'SERVICE_UNAVAILABLE',
+    httpStatus,
+    confidenceScore: null,
+    statusMessage: msg || 'Face verification service is temporarily unavailable. Please retry.',
+  };
+}
+
 export const verificationService = {
   async verifyQR(sessionId, qrData) {
     try {
@@ -74,25 +162,40 @@ export const verificationService = {
 
       const res = await apiClient.post('/api/student/face/verify', payload);
 
-      const statusStr = res.status || (res.verified ? 'FACE_MATCH' : 'FACE_MISMATCH');
-      const isMatch = res.verified === true || statusStr === 'FACE_MATCH';
+      const backendStatus = typeof res?.status === 'string' && res.status.trim()
+        ? res.status.trim().toUpperCase()
+        : '';
+      const isMatch = backendStatus === 'FACE_MATCH'
+        ? res?.verified !== false
+        : (res?.verified === true && backendStatus === '');
 
-      return {
-        isMatch: isMatch,
-        status: isMatch ? 'VERIFIED' : (statusStr === 'FACE_ENROLLMENT_REQUIRED' || statusStr === 'SERVICE_UNAVAILABLE' ? 'NOT_AVAILABLE' : 'FAILED'),
-        rawStatus: statusStr,
-        confidenceScore: typeof res.similarity === 'number' ? res.similarity : null,
-        statusMessage: res.message || (isMatch ? 'Face biometric frame verified successfully.' : 'Face verification failed.'),
-      };
-    } catch (err) {
-      const msg = err?.response?.data?.message || err?.message || 'Face verification service error.';
-      const statusStr = err?.response?.data?.status || (msg.toLowerCase().includes('unavailable') ? 'SERVICE_UNAVAILABLE' : 'FAILED');
+      if (isMatch) {
+        return {
+          isMatch: true,
+          status: 'VERIFIED',
+          rawStatus: 'FACE_MATCH',
+          confidenceScore: typeof res?.similarity === 'number' ? res.similarity : null,
+          statusMessage: res?.message || 'Face biometric frame verified successfully.',
+        };
+      }
+
+      // Only report FACE_MISMATCH when the backend explicitly performed comparison and returned FACE_MISMATCH.
+      const resolvedRaw = KNOWN_FACE_FAILURE_STATUSES.has(backendStatus)
+        ? backendStatus
+        : 'SERVICE_UNAVAILABLE';
       return {
         isMatch: false,
-        status: statusStr === 'SERVICE_UNAVAILABLE' ? 'NOT_AVAILABLE' : 'FAILED',
-        rawStatus: statusStr === 'SERVICE_UNAVAILABLE' ? 'SERVICE_UNAVAILABLE' : 'FACE_MISMATCH',
-        statusMessage: msg,
+        status: NON_RETRY_FACE_STATUSES.has(resolvedRaw) ? 'NOT_AVAILABLE' : 'FAILED',
+        rawStatus: resolvedRaw,
+        confidenceScore: typeof res?.similarity === 'number' ? res.similarity : null,
+        statusMessage: res?.message || (
+          resolvedRaw === 'FACE_MISMATCH'
+            ? 'Submitted face does not match stored student enrollment.'
+            : 'Face verification could not be completed. Please try again.'
+        ),
       };
+    } catch (err) {
+      return classifyFaceVerificationError(err);
     }
   },
 

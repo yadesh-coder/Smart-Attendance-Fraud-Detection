@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { useNavigate, Navigate, Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, Navigate, Link, useLocation } from 'react-router-dom';
 import { User, AlertCircle, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { consumeSessionExpiredMessage } from '../../utils/authSession';
 import { FormInput } from '../../components/forms/FormInput';
 import { PasswordInput } from '../../components/forms/PasswordInput';
 import { Button } from '../../components/common/Button';
@@ -35,11 +36,21 @@ function getRoleRedirectPath(user) {
 
 export const LoginPage = () => {
   const navigate = useNavigate();
-  const { login, isAuthenticated, user, isLoading, error, clearError } = useAuth();
+  const location = useLocation();
+  const { login, isAuthenticated, user, isLoading, error, clearError, sessionExpiredNotice, clearSessionNotice } = useAuth();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState('');
+  const [expiredMessage, setExpiredMessage] = useState('');
+
+  useEffect(() => {
+    const incoming = location.state?.sessionExpiredMessage || sessionExpiredNotice || consumeSessionExpiredMessage();
+    if (incoming) {
+      setExpiredMessage(incoming);
+      clearSessionNotice();
+    }
+  }, [location.state?.sessionExpiredMessage, sessionExpiredNotice]);
 
   // If already logged in, redirect directly to verified role dashboard
   if (isAuthenticated && user) {
@@ -49,7 +60,9 @@ export const LoginPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
+    setExpiredMessage('');
     clearError();
+    clearSessionNotice();
 
     const emailCheck = validateCollegeEmail(identifier);
     if (!emailCheck.valid) {
@@ -162,6 +175,13 @@ export const LoginPage = () => {
                   <span>
                     Read-only cloud demo — explore dashboards with synthetic data. Write, biometric, GPS, and ML actions are available during a live demonstration.
                   </span>
+                </div>
+              )}
+
+              {(expiredMessage && !formError && !error) && (
+                <div role="alert" className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-300 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{expiredMessage}</span>
                 </div>
               )}
 
