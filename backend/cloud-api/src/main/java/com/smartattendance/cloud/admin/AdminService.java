@@ -21,6 +21,7 @@ public class AdminService {
     private static final Pattern COLLEGE_EMAIL = Pattern.compile("^[a-z0-9._%+-]+@college\\.edu$");
     private static final Pattern SEMESTER_PATTERN = Pattern.compile("^[1-8]$");
     private static final Pattern SECTION_PATTERN = Pattern.compile("^[A-Za-z0-9]{1,5}$");
+    private static final Pattern ADMIN_PHONE_PATTERN = Pattern.compile("^\\+?[0-9][0-9\\s-]*[0-9]$");
 
     private static final Set<String> ALLOWED_SETTINGS = Set.of(
             "geoFencingRadiusMeters",
@@ -76,13 +77,14 @@ public class AdminService {
     // ================= PROFILE =================
 
     public Map<String, Object> getAdminProfile(CloudUserPrincipal actor) {
-        Map<String, Object> u = repo.findUserById(actor.userId())
+        Map<String, Object> u = repo.findAdminProfileById(actor.userId())
                 .orElseThrow(() -> new CloudApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Administrator account not found."));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", String.valueOf(u.get("id")));
         out.put("name", u.get("name"));
         out.put("fullName", u.get("name"));
         out.put("email", u.get("email"));
+        out.put("phone", u.get("phone"));
         out.put("role", u.get("role"));
         out.put("accountStatus", u.get("account_status"));
         return out;
@@ -91,10 +93,35 @@ public class AdminService {
     @Transactional
     public Map<String, Object> updateAdminProfile(CloudUserPrincipal actor, UpdateAdminProfileRequest req) {
         String cleanName = req.name().trim();
-        repo.updateUserName(actor.userId(), cleanName);
+        boolean updatePhone = req.phone() != null;
+        String storedPhone = null;
+        if (updatePhone) {
+            String normalized = normalizeAndValidateAdminPhone(req.phone());
+            storedPhone = normalized.isEmpty() ? null : normalized;
+        }
+        repo.updateAdminProfile(actor.userId(), cleanName, storedPhone, updatePhone);
         audit.record(actor, "ADMIN_PROFILE_UPDATED", "ADMIN_PROFILE", String.valueOf(actor.userId()),
-                "Updated administrator display name.");
+                updatePhone ? "Updated administrator profile details." : "Updated administrator display name.");
         return getAdminProfile(actor);
+    }
+
+    private static String normalizeAndValidateAdminPhone(String rawPhone) {
+        String trimmed = rawPhone.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.length() > 20 || !ADMIN_PHONE_PATTERN.matcher(trimmed).matches() || trimmed.contains("  ")) {
+            throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_PHONE",
+                    "Please enter a valid phone number (8 to 15 digits, optional leading + or +91).");
+        }
+        String compact = trimmed.replaceAll("[\\s-]+", "");
+        String digitsOnly = compact.startsWith("+") ? compact.substring(1) : compact;
+        if (digitsOnly.length() < 8 || digitsOnly.length() > 15
+                || (compact.startsWith("+91") && digitsOnly.length() != 12)) {
+            throw new CloudApiException(HttpStatus.BAD_REQUEST, "INVALID_PHONE",
+                    "Please enter a valid phone number (8 to 15 digits, optional leading + or +91).");
+        }
+        return trimmed;
     }
 
     // ================= DEPARTMENTS =================

@@ -216,6 +216,9 @@ public final class AdminDtos {
     public record UpdateAdminProfileRequest(
             @NotBlank(message = "Display name is required.")
             @Size(min = 2, max = 255)
-            String name
+            String name,
+
+            @Size(max = 20, message = "Phone number must not exceed 20 characters.")
+            String phone
     ) {}
 }

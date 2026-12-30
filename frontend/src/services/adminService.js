@@ -482,24 +482,38 @@ export const adminService = {
   // Profile APIs
   async getAdminProfile(options = {}) {
     try {
-      return await apiClient.getCached('/api/admin/profile', {
+      const res = await apiClient.getCached('/api/admin/profile', {
         staleTimeMs: apiClient.CACHE_TTL.PROFILE,
         forceRefresh: options.forceRefresh,
         signal: options.signal,
       });
+      if (!res) return null;
+      return {
+        ...res,
+        name: res.name ?? res.fullName ?? '',
+        email: res.email ?? '',
+        phone: res.phone ?? '',
+      };
     } catch {
       return null;
     }
   },
 
   async updateAdminProfile(data) {
-    try {
-      await apiClient.put('/api/admin/profile', data);
-      apiClient.invalidateCache(['/api/admin/profile', '/api/admin/activities']);
-      return true;
-    } catch {
-      return false;
+    const payload = {
+      name: String(data?.name ?? '').trim(),
+    };
+    if (data && Object.prototype.hasOwnProperty.call(data, 'phone') && data.phone !== undefined) {
+      payload.phone = data.phone === null ? null : String(data.phone).trim();
     }
+    const res = await apiClient.put('/api/admin/profile', payload);
+    apiClient.invalidateCache(['/api/admin/profile', '/api/admin/activities']);
+    return {
+      ...res,
+      name: res?.name ?? res?.fullName ?? payload.name,
+      email: res?.email ?? '',
+      phone: res?.phone ?? '',
+    };
   },
 
   async changePassword(oldPassword, newPassword) {

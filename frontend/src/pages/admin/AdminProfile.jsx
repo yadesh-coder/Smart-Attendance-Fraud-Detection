@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/common/Card';
@@ -21,11 +21,50 @@ export const AdminProfile = () => {
   const [profileData, setProfileData] = useState({
     name: user?.name || 'System Administrator',
     email: user?.email || '',
-    phone: '+1 (555) 019-2834',
+    phone: '',
   });
 
   const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+
+  const requestSeqRef = useRef(0);
+  const dirtyRef = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const seq = ++requestSeqRef.current;
+
+    adminService.getAdminProfile({ forceRefresh: true, signal: controller.signal }).then((profile) => {
+      if (controller.signal.aborted || seq !== requestSeqRef.current || dirtyRef.current || !profile) {
+        return;
+      }
+      setProfileData({
+        name: profile.name || user?.name || 'System Administrator',
+        email: profile.email || user?.email || '',
+        phone: profile.phone ?? '',
+      });
+    }).catch(() => {});
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  const validatePhone = (value) => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.length > 20 || !/^\+?[0-9][0-9\s-]*[0-9]$/.test(trimmed) || trimmed.includes('  ')) {
+      return 'Please enter a valid phone number (8 to 15 digits, optional leading + or +91).';
+    }
+    const compact = trimmed.replace(/[\s-]+/g, '');
+    const digitsOnly = compact.startsWith('+') ? compact.slice(1) : compact;
+    if (digitsOnly.length < 8 || digitsOnly.length > 15 || (compact.startsWith('+91') && digitsOnly.length !== 12)) {
+      return 'Please enter a valid phone number (8 to 15 digits, optional leading + or +91).';
+    }
+    return '';
+  };
 
   // Auto-open modal once if first-login password update is mandatory.
   useEffect(() => {
@@ -36,14 +75,45 @@ export const AdminProfile = () => {
 
   const handleProfileSave = async (e) => {
     e.preventDefault();
+    if (profileSaving) return;
+
+    const trimmedName = (profileData.name || '').trim();
+    const trimmedPhone = (profileData.phone || '').trim();
+    setProfileError('');
+    setPhoneError('');
+
+    if (trimmedName.length < 2) {
+      setProfileError('Display name must be at least 2 characters.');
+      return;
+    }
+
+    const pErr = validatePhone(trimmedPhone);
+    if (pErr) {
+      setPhoneError(pErr);
+      return;
+    }
+
     setProfileSaving(true);
+    const saveSeq = ++requestSeqRef.current;
     try {
-      const ok = await adminService.updateAdminProfile(profileData);
-      if (ok) {
-        addToast('success', 'Profile Updated', 'Administrator contact details updated.');
-      }
-    } catch {
-      addToast('error', 'Update Failed', 'Unable to update profile info.');
+      const updated = await adminService.updateAdminProfile({
+        name: trimmedName,
+        phone: trimmedPhone,
+      });
+      if (saveSeq !== requestSeqRef.current) return;
+      dirtyRef.current = false;
+      const canonicalName = updated?.name || trimmedName;
+      setProfileData((prev) => ({
+        name: canonicalName,
+        email: updated?.email || prev.email,
+        phone: updated?.phone ?? '',
+      }));
+      updateUser({ name: canonicalName });
+      addToast('success', 'Profile Updated', 'Administrator contact details updated.');
+    } catch (err) {
+      const msg = err?.data?.message || err?.response?.data?.message || err?.message || 'Unable to update profile info.';
+      setProfileError(msg);
+      addToast('error', 'Update Failed', msg);
     } finally {
       setProfileSaving(false);
     }
@@ -113,22 +183,35 @@ export const AdminProfile = () => {
             <FormInput
               label="Full Name"
               value={profileData.name}
-              onChange={(e) => setProfileData({ ...profileData, name: e.target.value })}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setProfileError('');
+                setProfileData((prev) => ({ ...prev, name: e.target.value }));
+              }}
             />
 
             <FormInput
               label="Username / Institutional Email"
               type="text"
               value={profileData.email}
-              onChange={(e) => setProfileData({ ...profileData, email: e.target.value })}
               readOnly
             />
 
             <FormInput
               label="Phone Number"
               value={profileData.phone}
-              onChange={(e) => setProfileData({ ...profileData, phone: e.target.value })}
+              error={phoneError}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setPhoneError('');
+                setProfileError('');
+                setProfileData((prev) => ({ ...prev, phone: e.target.value }));
+              }}
             />
+
+            {profileError && (
+              <p className="text-xs font-medium text-red-500">{profileError}</p>
+            )}
 
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
               <div className="flex items-center space-x-2.5">

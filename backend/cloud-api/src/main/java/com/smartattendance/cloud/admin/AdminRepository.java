@@ -80,6 +80,24 @@ public class AdminRepository {
         return rows.isEmpty() ? Optional.empty() : Optional.of(ciMap(rows.get(0)));
     }
 
+    public Optional<Map<String, Object>> findAdminProfileById(long id) {
+        String sql = "SELECT id, email, name, phone, role, account_status, must_change_password, created_at, updated_at " +
+                "FROM " + db("attendance_auth_db") + ".users WHERE id = ? LIMIT 1";
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, id);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(ciMap(rows.get(0)));
+    }
+
+    public void updateAdminProfile(long userId, String name, String phone, boolean updatePhone) {
+        if (updatePhone) {
+            jdbc.update(
+                    "UPDATE " + db("attendance_auth_db") + ".users SET name = ?, phone = ?, updated_at = ? WHERE id = ?",
+                    name, phone, TimeUtils.nowUtcTimestamp(), userId
+            );
+        } else {
+            updateUserName(userId, name);
+        }
+    }
+
     public Optional<Map<String, Object>> findUserByEmail(String email) {
         String sql = "SELECT id, email, name, role, account_status, must_change_password " +
                 "FROM " + db("attendance_auth_db") + ".users WHERE LOWER(email) = LOWER(?) LIMIT 1";
